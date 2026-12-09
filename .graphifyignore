@@ -1,0 +1,6 @@
+# Extra exclusions for the code graph.
+# .gitignore is honored automatically, so list only what git does NOT ignore.
+**/__snapshots__/
+**/*.snap
+**/fixtures/
+**/__mocks__/
