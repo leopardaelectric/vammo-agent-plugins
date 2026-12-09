@@ -1,2 +1,14 @@
 __pycache__/
 *.pyc
+
+# >>> repo-brain
+# Layer 2: the graph itself is derived and large — it rebuilds in ~20 s.
+# Only graphify-out/GRAPH_REPORT.md is committed.
+graphify-out/graph.json
+graphify-out/manifest.json
+graphify-out/graph.html
+graphify-out/cost.json
+graphify-out/cache/
+graphify-out/.graphify_*
+# Layer 1 lives in .brain/ and is COMMITTED — it is the source of truth.
+# <<< repo-brain

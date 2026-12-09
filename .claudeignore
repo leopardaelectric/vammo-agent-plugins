@@ -1,0 +1,4 @@
+# >>> repo-brain
+# Writing the graph would otherwise invalidate the prompt cache every run.
+graphify-out/
+# <<< repo-brain
