@@ -256,7 +256,7 @@ Security gates for work done in Claude Code. Two of them cost no model tokens: T
 Then, before every pull request: when Claude is about to open a PR (`gh pr create`, or a GitHub MCP `create_pull_request` tool) and the branch's HEAD hasn't been scanned yet, the plugin holds the PR. Claude then runs the `pre-pr-security` skill without asking:
 
 1. It scans the branch's changes with Anthropic's [claude-security](https://claude.com/product/claude-security) plugin ("scan changes", medium effort).
-2. It fixes the findings with claude-security's own patches. Before a patch is written, independent agents check that it closes the finding, introduces no new vulnerability and leaves behaviour unchanged. A finding it won't patch is the one point where Claude stops and asks the person.
+2. It fixes the findings with claude-security's own patches. Before a patch is written, independent agents check that it closes the finding, introduces no new vulnerability and leaves behaviour unchanged. A finding it won't patch is the one point where Claude stops and asks the person. A CRITICAL or HIGH finding can't be left open: the PR stays held until it is fixed and the new HEAD is scanned again; only a MEDIUM or LOW one can ship open, listed in the PR summary.
 3. It commits and pushes the fixes as one commit.
 4. It records the result as a check on the Vammo Work Tracker work item, when one is active.
 5. It marks the scanned commit on GitHub with a `vammo-security` commit status, using the person's own `gh` login.
@@ -267,7 +267,7 @@ Coverage is kept per worktree in the git dir, so:
 - the same HEAD is never scanned twice;
 - a later push scans only the new commits.
 
-To require the check before merge, add `vammo-security` as a required status check in the default branch's ruleset (or branch protection), with Dependabot and the security owner in the bypass list. A PR opened outside Claude Code, or with commits pushed after the scan, then can't be merged until the branch goes through the check: asking Claude to run `pre-pr-security` on the branch scans just the new commits and marks the new HEAD. The status says the check ran, not that it found nothing; the counts are in its description and in the PR summary. Anyone with write access can set a commit status by hand, so treat it as a guard against forgetting, not against intent: GitHub records who set each status.
+To require the check before merge, add `vammo-security` as a required status check in the default branch's ruleset (or branch protection), with Dependabot and the security owner in the bypass list. A PR opened outside Claude Code, or with commits pushed after the scan, then can't be merged until the branch goes through the check: asking Claude to run `pre-pr-security` on the branch scans just the new commits and marks the new HEAD. The status is only set when no CRITICAL or HIGH finding is open; the counts are in its description and in the PR summary. Anyone with write access can set a commit status by hand, so treat it as a guard against forgetting, not against intent: GitHub records who set each status.
 
 The scan runs on the person's own Claude Code plan, so there is no per-PR CI cost. Measured on 2026-10-23 at medium effort:
 

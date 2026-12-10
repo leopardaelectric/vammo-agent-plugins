@@ -443,7 +443,8 @@ class Status(TempDirs):
         self.addCleanup(cwd.stop)
 
     def cover(self, **extra) -> None:
-        entry = {"effort": "medium", "findings": {"critical": 0, "high": 1, "medium": 0, "low": 0}, **extra}
+        entry = {"effort": "medium", "findings": {"critical": 0, "high": 1, "medium": 0, "low": 0},
+                 "open_blocking": [], **extra}
         vs.save(self.session, {"covered": {self.head: entry}})
 
     def push(self, remote: str = "origin") -> None:
@@ -577,6 +578,86 @@ class Install(unittest.TestCase):
                 self.assertRaises(vs.ScannerUnavailable):
             vs.trufflehog_bin()
 
+
+
+class OpenBlockingFindings(TempDirs):
+    def setUp(self) -> None:
+        super().setUp()
+        self.git_repo(self.session, "https://github.com/leopardaelectric/session-repo.git", commit=True)
+        self.head = vs.git(self.session, "rev-parse", "HEAD")
+        self.report = os.path.join(self.session, "CLAUDE-SECURITY-x")
+        os.makedirs(os.path.join(self.report, "patches"))
+        cwd = mock.patch.object(os, "getcwd", return_value=self.session)
+        cwd.start()
+        self.addCleanup(cwd.stop)
+
+    def write_report(self, findings: dict[str, str], patched: tuple[str, ...] = (), results: bool = True) -> None:
+        counts = {s.lower(): 0 for s in vs.SEVERITIES}
+        for severity in findings.values():
+            counts[severity.lower()] += 1
+        stamp = {"revision": {"commit": self.head}, "effort": "medium", "findings": counts}
+        Path(self.report, "CLAUDE-SECURITY-REVISION-a.json").write_text(json.dumps(stamp))
+        if results:
+            Path(self.report, "CLAUDE-SECURITY-RESULTS.jsonl").write_text(
+                "".join(json.dumps({"id": i, "severity": s}) + "\n" for i, s in findings.items()))
+        Path(self.report, "patches", "patches.jsonl").write_text(
+            "".join(json.dumps({"id": i}) + "\n" for i in patched))
+        for i in patched:
+            Path(self.report, "patches", f"{i}.patch").write_text("x")
+
+    def pr_decision(self) -> dict | None:
+        with mock.patch.object(vs, "secrets_gate", return_value=False), \
+                mock.patch.object(vs, "claude_security_installed", return_value=True), \
+                mock.patch.object(vs, "deny") as deny:
+            denied = vs.gate_checkout("pr", self.session, self.session, bash(PR))
+        return deny.call_args.args[0] if denied else None
+
+    def cover_on_patch_commit(self) -> None:
+        subprocess.run(["git", "-C", self.session, "commit", "-q", "--allow-empty", "-m", "fix"],
+                       check=True, env=GIT_ENV)
+        self.assertEqual(vs.cmd_cover(self.report), 0)
+
+    def test_open_critical_or_high_holds_the_pr(self) -> None:
+        for severity in ("CRITICAL", "HIGH"):
+            with self.subTest(severity=severity):
+                self.write_report({"F1": severity})
+                vs.cmd_cover(self.report)
+                reason = self.pr_decision()
+                self.assertIsNotNone(reason)
+                self.assertIn("F1", reason)
+
+    def test_medium_and_low_do_not_hold_the_pr(self) -> None:
+        self.write_report({"F1": "MEDIUM", "F2": "LOW"})
+        vs.cmd_cover(self.report)
+        self.assertIsNone(self.pr_decision())
+
+    def test_patched_high_passes_on_the_patch_commit_only(self) -> None:
+        self.write_report({"F1": "HIGH", "F2": "MEDIUM"}, patched=("F1",))
+        scanned = self.head
+        self.cover_on_patch_commit()
+        self.assertIsNone(self.pr_decision())
+        self.assertEqual(vs.load(self.session)["covered"][scanned]["open_blocking"], ["F1"])
+
+    def test_counts_without_results_fail_closed(self) -> None:
+        self.write_report({"F1": "HIGH"}, results=False)
+        vs.cmd_cover(self.report)
+        self.assertIsNotNone(self.pr_decision())
+
+    def test_entry_from_an_older_version_with_blocking_counts_holds(self) -> None:
+        vs.save(self.session, {"covered": {self.head: {"findings": {"high": 1}, "patched": ["F1"]}}})
+        self.assertIsNotNone(self.pr_decision())
+        vs.save(self.session, {"covered": {self.head: {"findings": {"medium": 2}}}})
+        self.assertIsNone(self.pr_decision())
+
+    def test_status_refuses_open_blocking(self) -> None:
+        self.write_report({"F1": "HIGH"})
+        vs.cmd_cover(self.report)
+        subprocess.run(["git", "-C", self.session, "update-ref", "refs/remotes/origin/br", self.head],
+                       check=True, env=GIT_ENV)
+        with mock.patch.object(vs, "gh_api") as gh, self.assertRaises(SystemExit) as e:
+            vs.cmd_status()
+        self.assertIn("F1", str(e.exception))
+        gh.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

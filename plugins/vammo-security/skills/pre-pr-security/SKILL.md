@@ -55,7 +55,11 @@ Run `git status --porcelain --untracked-files=no`.
    - If two patches change the same line in incompatible ways, don't invent a merge. Treat the later finding as one without a patch (next step).
 4. Handle the findings that have no patch:
    - If there are none, continue to item 5.
-   - Otherwise, stop and show the person each one: its title, `file:line`, and the note's reason. Ask once which they want:
+   - Otherwise, stop and show the person each one: its title, severity, `file:line`, and the note's reason.
+   - A CRITICAL or HIGH finding is never left open: the hook holds the PR while one is. Ask once which they want:
+     - fix it now with you (make the edit, keep it minimal), then scan the new HEAD again from step 1;
+     - stop without opening the PR.
+   - For a MEDIUM or LOW finding, ask once which they want:
      - fix it now with you (make the edit, keep it minimal);
      - open the PR with it still open (it will be listed in the PR summary);
      - stop without opening the PR.
