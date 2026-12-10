@@ -5,7 +5,7 @@ Two PreToolUse gates, both deterministic: no model runs inside this script.
 
 - Before `git push`: TruffleHog runs on the commits being pushed. A secret holds the push.
 - Before a pull request is created (`gh pr create` or `gh pr new`, a `gh api` call to `.../pulls`, a GraphQL
-  `createPullRequest`, or a GitHub MCP `create_pull_request` tool), two checks run:
+  `createPullRequest`, or a GitHub MCP `create_pull_request` tool), three checks run:
   1. TruffleHog runs on the branch's commits. A secret holds the PR.
   2. The branch's HEAD must be "covered": it was scanned by the claude-security plugin, or
      it is the commit that applied that scan's patches. If it isn't, Claude is told to run
@@ -39,12 +39,14 @@ per worktree and never committed.
 
 Subcommands:
   hook                  PreToolUse hook (reads the hook JSON on stdin).
-  base                  Prints the newest covered ancestor of HEAD (incremental-scan base).
+  base                  Prints the newest covered ancestor of HEAD with no CRITICAL/HIGH finding open
+                        (incremental-scan base).
   cover REPORT_DIR      Records HEAD as covered by the claude-security scan in REPORT_DIR.
   accept-secret ID WHY  Records an unverified secret hit as a false positive.
   summary               Prints the "Security pre-check" section for the PR body.
   status                Marks the covered, pushed HEAD on GitHub with the `vammo-security` commit
-                        status, which a branch rule can require before merge.
+                        status, which a branch rule can require before merge. Refuses while a
+                        CRITICAL/HIGH finding is open.
 
 Scope: every repository with a remote on github.com/leopardaelectric, and nothing else.
 There is no opt-out switch. The person's only exception is accepting an unverified secret
@@ -762,28 +764,42 @@ def applied_patches(report_dir: str) -> tuple[list[str], list[str]]:
 BLOCKING = ("CRITICAL", "HIGH")
 
 
-def blocking_ids(report_dir: str, stamp: dict, patched: list[str]) -> list[str]:
-    """CRITICAL/HIGH finding ids of the scan that no applied patch fixed. Fails closed: when the
-    stamp counts some but the results file can't say which, the count stands in for the ids."""
+def blocking_ids(report_dir: str, stamp: dict) -> list[str]:
+    """CRITICAL/HIGH finding ids of the scan. Fails closed: when the stamp counts more than the
+    results file lists, each missing one stands in as `unlisted-<n>`, which no patch can clear."""
     results = Path(report_dir) / "CLAUDE-SECURITY-RESULTS.jsonl"
     counted = sum(int((stamp.get("findings") or {}).get(s.lower(), 0) or 0) for s in BLOCKING)
     ids = []
     if results.is_file():
-        for line in results.read_text().splitlines():
-            item = json.loads(line) if line.strip() else {}
+        for n, line in enumerate(results.read_text().splitlines(), 1):
+            try:
+                item = json.loads(line) if line.strip() else {}
+            except ValueError:
+                raise SystemExit(f"{results} line {n} isn't valid JSON; scan again")
             if str(item.get("severity", "")).upper() in BLOCKING:
                 ids.append(str(item.get("id") or "?"))
-    if len(ids) < counted:
-        ids += [f"?{n}" for n in range(counted - len(ids))]
-    return [i for i in ids if i not in patched]
+    return ids + [f"unlisted-{n}" for n in range(1, counted - len(ids) + 1)]
+
+
+def patch_applied(top: str, report_dir: str, fid: str) -> bool:
+    """Whether HEAD's tree holds the finding's patch (it reverses cleanly)."""
+    patch = os.path.join(os.path.abspath(report_dir), "patches", f"{fid}.patch")
+    try:
+        git(top, "apply", "--reverse", "--check", patch)
+        return True
+    except RuntimeError:
+        return False
 
 
 def open_blocking(entry: dict) -> list[str]:
-    """The entry's open CRITICAL/HIGH ids; an entry from before 0.5.0 with any counts is open."""
+    """The entry's open CRITICAL/HIGH ids. An entry from before 0.5.0 is open when it counts more
+    CRITICAL/HIGH findings than patches."""
     if "open_blocking" in entry:
         return list(entry["open_blocking"])
     f = entry.get("findings", {})
-    return ["(recorded before 0.5.0)"] if any(f.get(s.lower()) for s in BLOCKING) else []
+    if sum(int(f.get(s.lower(), 0) or 0) for s in BLOCKING) > len(entry.get("patched") or []):
+        return ["(scan recorded before vammo-security 0.5.0; scan again)"]
+    return []
 
 
 def cmd_cover(report_dir: str) -> int:
@@ -806,6 +822,8 @@ def cmd_cover(report_dir: str) -> int:
     findings = stamp.get("findings") or {}
     earned, declined = applied_patches(report_dir)
     patched = earned if scanned != head else []
+    blocking = blocking_ids(report_dir, stamp)
+    fixed = {fid for fid in patched if patch_applied(top, report_dir, fid)}
     entry = {
         "at": now(),
         "scanned_commit": scanned,
@@ -815,13 +833,12 @@ def cmd_cover(report_dir: str) -> int:
         "findings": {s.lower(): int(findings.get(s.lower(), 0) or 0) for s in SEVERITIES},
         "patched": patched,
         "declined": declined,
-        "open_blocking": blocking_ids(report_dir, stamp, patched),
+        "open_blocking": [fid for fid in blocking if fid not in fixed],
         "report": os.path.relpath(os.path.abspath(report_dir), top),
     }
     data = load(top)
     data.setdefault("covered", {})[head] = entry
-    data["covered"].setdefault(scanned, {**entry, "patched": [],
-                                         "open_blocking": blocking_ids(report_dir, stamp, [])})
+    data["covered"].setdefault(scanned, {**entry, "patched": [], "open_blocking": blocking})
     data["last"] = head
     save(top, data)
     print(f"covered {head[:12]} (scan of {scanned[:12]}, {sum(entry['findings'].values())} finding(s), "
@@ -858,7 +875,8 @@ def cmd_base() -> int:
     head = git(top, "rev-parse", "HEAD")
     best, best_count = "", None
     for sha, entry in load(top).get("covered", {}).items():
-        if sha == head or entry.get("skipped"):
+        # A base with an open CRITICAL/HIGH would let the next scan skip that finding's code.
+        if sha == head or entry.get("skipped") or open_blocking(entry):
             continue
         try:
             git(top, "merge-base", "--is-ancestor", sha, head)
@@ -892,7 +910,9 @@ def cmd_summary() -> int:
     if entry.get("patched"):
         lines.append(f"Fixed with panel-verified patches: {', '.join(entry['patched'])}.")
     if entry.get("declined"):
-        lines.append(f"Not auto-fixable (author decided; MEDIUM/LOW only): {', '.join(entry['declined'])}.")
+        lines.append(f"Not auto-fixable (author decided): {', '.join(entry['declined'])}.")
+    if open_blocking(entry):
+        lines.append(f"CRITICAL/HIGH still open (the PR is held until fixed): {', '.join(open_blocking(entry))}.")
     accepted = data.get("accepted_secrets", {})
     if accepted:
         lines.append("Secret-scanner hits the author confirmed as false positives:")
@@ -934,8 +954,9 @@ def cmd_status() -> int:
     entry = data.get("covered", {}).get(head)
     if not entry or entry.get("skipped"):
         raise SystemExit(f"HEAD {head[:12]} is not covered yet; scan it and run `cover` first")
-    if open_blocking(entry):
-        raise SystemExit(f"HEAD {head[:12]} has CRITICAL/HIGH finding(s) open ({', '.join(open_blocking(entry))}); "
+    still_open = open_blocking(entry)
+    if still_open:
+        raise SystemExit(f"HEAD {head[:12]} has CRITICAL/HIGH finding(s) open ({', '.join(still_open)}); "
                          "fix them, scan again and run `cover` first")
     repo = pushed_repo(top, head)
     if not repo:

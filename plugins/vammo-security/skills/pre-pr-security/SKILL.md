@@ -57,7 +57,7 @@ Run `git status --porcelain --untracked-files=no`.
    - If there are none, continue to item 5.
    - Otherwise, stop and show the person each one: its title, severity, `file:line`, and the note's reason.
    - A CRITICAL or HIGH finding is never left open: the hook holds the PR while one is. Ask once which they want:
-     - fix it now with you (make the edit, keep it minimal), then scan the new HEAD again from step 1;
+     - fix it now with you (make the edit, keep it minimal), commit it with the patches in item 5, record coverage (step 4.1), then run this skill again from step 1 on the new HEAD: its scan is what clears the finding;
      - stop without opening the PR.
    - For a MEDIUM or LOW finding, ask once which they want:
      - fix it now with you (make the edit, keep it minimal);

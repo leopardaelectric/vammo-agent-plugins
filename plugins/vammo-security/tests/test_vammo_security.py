@@ -579,7 +579,6 @@ class Install(unittest.TestCase):
             vs.trufflehog_bin()
 
 
-
 class OpenBlockingFindings(TempDirs):
     def setUp(self) -> None:
         super().setUp()
@@ -591,7 +590,10 @@ class OpenBlockingFindings(TempDirs):
         cwd.start()
         self.addCleanup(cwd.stop)
 
-    def write_report(self, findings: dict[str, str], patched: tuple[str, ...] = (), results: bool = True) -> None:
+    def write_report(self, findings: dict[str, str], patched: dict[str, str] | None = None,
+                     results: bool = True) -> None:
+        """patched: finding id -> the patch's diff text."""
+        patched = patched or {}
         counts = {s.lower(): 0 for s in vs.SEVERITIES}
         for severity in findings.values():
             counts[severity.lower()] += 1
@@ -602,8 +604,25 @@ class OpenBlockingFindings(TempDirs):
                 "".join(json.dumps({"id": i, "severity": s}) + "\n" for i, s in findings.items()))
         Path(self.report, "patches", "patches.jsonl").write_text(
             "".join(json.dumps({"id": i}) + "\n" for i in patched))
-        for i in patched:
-            Path(self.report, "patches", f"{i}.patch").write_text("x")
+        for i, diff in patched.items():
+            Path(self.report, "patches", f"{i}.patch").write_text(diff)
+
+    def patch_diff(self) -> str:
+        """A real patch for a new file, as claude-security writes it against the scanned commit."""
+        Path(self.session, "fix.txt").write_text("fixed\n")
+        subprocess.run(["git", "-C", self.session, "add", "-N", "fix.txt"], check=True, env=GIT_ENV)
+        diff = subprocess.run(["git", "-C", self.session, "diff"], check=True, env=GIT_ENV,
+                              capture_output=True, text=True).stdout
+        subprocess.run(["git", "-C", self.session, "reset", "-q"], check=True, env=GIT_ENV)
+        os.remove(os.path.join(self.session, "fix.txt"))
+        return diff
+
+    def commit_on_top(self, apply_patch: str | None = None) -> None:
+        if apply_patch:
+            subprocess.run(["git", "-C", self.session, "apply", "--index", "-"], input=apply_patch, text=True,
+                           check=True, env=GIT_ENV)
+        subprocess.run(["git", "-C", self.session, "commit", "-q", "--allow-empty", "-m", "fix"],
+                       check=True, env=GIT_ENV)
 
     def pr_decision(self) -> dict | None:
         with mock.patch.object(vs, "secrets_gate", return_value=False), \
@@ -611,11 +630,6 @@ class OpenBlockingFindings(TempDirs):
                 mock.patch.object(vs, "deny") as deny:
             denied = vs.gate_checkout("pr", self.session, self.session, bash(PR))
         return deny.call_args.args[0] if denied else None
-
-    def cover_on_patch_commit(self) -> None:
-        subprocess.run(["git", "-C", self.session, "commit", "-q", "--allow-empty", "-m", "fix"],
-                       check=True, env=GIT_ENV)
-        self.assertEqual(vs.cmd_cover(self.report), 0)
 
     def test_open_critical_or_high_holds_the_pr(self) -> None:
         for severity in ("CRITICAL", "HIGH"):
@@ -632,11 +646,35 @@ class OpenBlockingFindings(TempDirs):
         self.assertIsNone(self.pr_decision())
 
     def test_patched_high_passes_on_the_patch_commit_only(self) -> None:
-        self.write_report({"F1": "HIGH", "F2": "MEDIUM"}, patched=("F1",))
+        diff = self.patch_diff()
+        self.write_report({"F1": "HIGH", "F2": "MEDIUM"}, patched={"F1": diff})
         scanned = self.head
-        self.cover_on_patch_commit()
+        self.commit_on_top(apply_patch=diff)
+        self.assertEqual(vs.cmd_cover(self.report), 0)
         self.assertIsNone(self.pr_decision())
         self.assertEqual(vs.load(self.session)["covered"][scanned]["open_blocking"], ["F1"])
+
+    def test_patch_left_unapplied_keeps_the_finding_open(self) -> None:
+        self.write_report({"F1": "HIGH"}, patched={"F1": self.patch_diff()})
+        self.commit_on_top()
+        vs.cmd_cover(self.report)
+        self.assertIn("F1", self.pr_decision())
+
+    def test_base_skips_a_covered_commit_with_open_blocking(self) -> None:
+        self.write_report({"F1": "HIGH"})
+        vs.cmd_cover(self.report)
+        self.commit_on_top()
+        out = io.StringIO()
+        with mock.patch.object(vs.sys, "stdout", out):
+            vs.cmd_base()
+        self.assertEqual(out.getvalue().strip(), "")
+
+    def test_malformed_results_refuse_coverage(self) -> None:
+        self.write_report({"F1": "HIGH"})
+        Path(self.report, "CLAUDE-SECURITY-RESULTS.jsonl").write_text("{not json\n")
+        with self.assertRaises(SystemExit):
+            vs.cmd_cover(self.report)
+        self.assertNotIn("covered", vs.load(self.session))
 
     def test_counts_without_results_fail_closed(self) -> None:
         self.write_report({"F1": "HIGH"}, results=False)
@@ -644,10 +682,11 @@ class OpenBlockingFindings(TempDirs):
         self.assertIsNotNone(self.pr_decision())
 
     def test_entry_from_an_older_version_with_blocking_counts_holds(self) -> None:
-        vs.save(self.session, {"covered": {self.head: {"findings": {"high": 1}, "patched": ["F1"]}}})
+        vs.save(self.session, {"covered": {self.head: {"findings": {"high": 1}, "patched": []}}})
         self.assertIsNotNone(self.pr_decision())
-        vs.save(self.session, {"covered": {self.head: {"findings": {"medium": 2}}}})
-        self.assertIsNone(self.pr_decision())
+        for entry in ({"findings": {"high": 1}, "patched": ["F1"]}, {"findings": {"medium": 2}}):
+            vs.save(self.session, {"covered": {self.head: entry}})
+            self.assertIsNone(self.pr_decision())
 
     def test_status_refuses_open_blocking(self) -> None:
         self.write_report({"F1": "HIGH"})
@@ -658,6 +697,7 @@ class OpenBlockingFindings(TempDirs):
             vs.cmd_status()
         self.assertIn("F1", str(e.exception))
         gh.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
