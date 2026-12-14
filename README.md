@@ -142,7 +142,18 @@ Do this before you install. If you added Lumen's MCP by hand with a pasted `lmn_
 
 You can revoke the token in Lumen if nothing else uses it.
 
-The plugin was called `lumen` up to 0.1.0, a name that collides with `lumen@claude-plugins-official`. If you installed `lumen@vammo`, uninstall it (`claude plugin uninstall lumen@vammo`; in Codex, `codex plugin remove lumen@vammo`) before you install `vammo-lumen@vammo`. The MCP server names `lumen` and `lumen-orbit` stay the same.
+### Moving from `lumen@vammo` (0.1.0)
+
+The plugin was called `lumen` up to 0.1.0, a name that collides with `lumen@claude-plugins-official`. If you installed `lumen@vammo`, remove it and refresh the marketplace before you install `vammo-lumen@vammo`, or both plugins load the same servers:
+
+```bash
+claude plugin uninstall lumen@vammo
+claude plugin marketplace update vammo
+codex plugin remove lumen@vammo
+codex plugin marketplace upgrade vammo
+```
+
+The MCP server names `lumen` and `lumen-orbit` stay the same, but Claude Code tool and skill names change prefix: rename `mcp__plugin_lumen_` to `mcp__plugin_vammo-lumen_` and `lumen:spec` to `vammo-lumen:spec` in your permission allowlists and hooks.
 
 ### Claude Code
 
