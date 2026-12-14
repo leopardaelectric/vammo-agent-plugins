@@ -123,7 +123,7 @@ Add `"vammo-apps@vammo": true` to `enabledPlugins` in the managed settings shown
 
 The skill's source of truth is `integrations/claude-skill/vammo-apps` in the Vammo Apps repository (it is tested against the platform's real tool list). Copy it here when it changes and bump `version` in `plugins/vammo-apps/.claude-plugin/plugin.json`, `.mcp.json` (`X-Vammo-Plugin`) and `.claude-plugin/marketplace.json`.
 
-## lumen
+## vammo-lumen
 
 The plugin installs:
 - the remote MCP server of [Lumen](https://lumen.vammo.com) (`https://lumen.vammo.com/mcp`), Vammo's cost and infrastructure console;
@@ -142,20 +142,22 @@ Do this before you install. If you added Lumen's MCP by hand with a pasted `lmn_
 
 You can revoke the token in Lumen if nothing else uses it.
 
+The plugin was called `lumen` up to 0.1.0, a name that collides with `lumen@claude-plugins-official`. If you installed `lumen@vammo`, uninstall it (`claude plugin uninstall lumen@vammo`; in Codex, `codex plugin remove lumen@vammo`) before you install `vammo-lumen@vammo`. The MCP server names `lumen` and `lumen-orbit` stay the same.
+
 ### Claude Code
 
 ```bash
 claude plugin marketplace add leopardaelectric/vammo-agent-plugins
-claude plugin install lumen@vammo
+claude plugin install vammo-lumen@vammo
 ```
 
-Restart Claude Code and run `/mcp`. Select `plugin:lumen:lumen` and choose **Authenticate**, then do the same for `plugin:lumen:lumen-orbit`.
+Restart Claude Code and run `/mcp`. Select `plugin:vammo-lumen:lumen` and choose **Authenticate**, then do the same for `plugin:vammo-lumen:lumen-orbit`.
 
 ### Codex
 
 ```bash
 codex plugin marketplace add leopardaelectric/vammo-agent-plugins
-codex plugin add lumen@vammo
+codex plugin add vammo-lumen@vammo
 codex mcp login lumen
 codex mcp login lumen-orbit
 ```

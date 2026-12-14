@@ -18,11 +18,11 @@ const marketplace = readJson(join(repo, '.claude-plugin', 'marketplace.json'));
 const servers = readJson(join(plugin, '.mcp.json')).mcpServers;
 
 test('plugin and marketplace versions match', () => {
-  assert.equal(manifest.name, 'lumen');
+  assert.equal(manifest.name, 'vammo-lumen');
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
-  const entries = marketplace.plugins.filter(p => p.name === 'lumen');
+  const entries = marketplace.plugins.filter(p => p.name === manifest.name);
   assert.equal(entries.length, 1);
-  assert.equal(entries[0].source, './plugins/lumen');
+  assert.equal(entries[0].source, `./plugins/${manifest.name}`);
   assert.equal(entries[0].version, manifest.version);
 });
 
@@ -32,7 +32,7 @@ test('both MCP servers are https and carry the plugin version header', () => {
     assert.equal(server.type, 'http', name);
     assert.equal(new URL(server.url).protocol, 'https:', name);
     for (const key of ['headers', 'http_headers'])
-      assert.deepEqual(server[key], { 'X-Vammo-Plugin': `lumen@${manifest.version}` }, `${name}.${key}`);
+      assert.deepEqual(server[key], { 'X-Vammo-Plugin': `${manifest.name}@${manifest.version}` }, `${name}.${key}`);
   }
 });
 

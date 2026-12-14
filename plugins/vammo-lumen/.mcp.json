@@ -4,20 +4,20 @@
       "type": "http",
       "url": "https://lumen.vammo.com/mcp",
       "headers": {
-        "X-Vammo-Plugin": "lumen@0.1.0"
+        "X-Vammo-Plugin": "vammo-lumen@0.2.0"
       },
       "http_headers": {
-        "X-Vammo-Plugin": "lumen@0.1.0"
+        "X-Vammo-Plugin": "vammo-lumen@0.2.0"
       }
     },
     "lumen-orbit": {
       "type": "http",
       "url": "https://lumen-orbit.vammo.com/mcp",
       "headers": {
-        "X-Vammo-Plugin": "lumen@0.1.0"
+        "X-Vammo-Plugin": "vammo-lumen@0.2.0"
       },
       "http_headers": {
-        "X-Vammo-Plugin": "lumen@0.1.0"
+        "X-Vammo-Plugin": "vammo-lumen@0.2.0"
       }
     }
   }

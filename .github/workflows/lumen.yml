@@ -17,4 +17,4 @@ jobs:
         with:
           node-version: 24
       - name: Check the plugin files
-        run: node --test plugins/lumen/scripts/*.test.mjs
+        run: node --test plugins/vammo-lumen/scripts/*.test.mjs

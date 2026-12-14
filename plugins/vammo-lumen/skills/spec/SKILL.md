@@ -9,7 +9,7 @@ A Change starts in Spec from a simple input and leaves it "ready to build". You 
 
 If the client cannot show forms, lumen-orbit takes the values from your arguments and records them as yours, not as the person's. So before each of those calls, ask the person in the chat and pass exactly what they said: their size and risk to `spec_size_set`, their answer to `spec_answer` (`answer`), their runners to `spec_go` (`runners`), their reason to `spec_not_reproducible_record` and `change_abandon` (`reason`), and only the work item key they confirmed as `workItemKey`. Never fill those arguments with your own choice.
 
-If the `lumen-orbit` tools are missing, the person is not signed in: in Claude Code, run `/mcp`, select `plugin:lumen:lumen-orbit` and choose **Authenticate**; in Codex, run `codex mcp login lumen-orbit` and start a new session. Before the first Change of a session, call `lifecycle_identity_get`: it returns who the person is to lumen-orbit and their `LIFECYCLE` actions. Without `EXECUTE`, or on a refusal that names `LIFECYCLE`, the person's Lumen role does not include the lifecycle: stop and tell them to ask a Lumen admin.
+If the `lumen-orbit` tools are missing, the person is not signed in: in Claude Code, run `/mcp`, select `plugin:vammo-lumen:lumen-orbit` and choose **Authenticate**; in Codex, run `codex mcp login lumen-orbit` and start a new session. Before the first Change of a session, call `lifecycle_identity_get`: it returns who the person is to lumen-orbit and their `LIFECYCLE` actions. Without `EXECUTE`, or on a refusal that names `LIFECYCLE`, the person's Lumen role does not include the lifecycle: stop and tell them to ask a Lumen admin.
 
 Pass your model id as `model` on every `spec_*` and `change_*` call that takes it.
 
