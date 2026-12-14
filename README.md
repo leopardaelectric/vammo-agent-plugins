@@ -1,6 +1,6 @@
 # Vammo agent plugins
 
-Plugins that connect Claude Code, Codex and Claude chat to Vammo systems: the Vammo Work Tracker and Vammo Apps. The repository is public so that everyone at Vammo can install it without GitHub access; it contains no credentials. Every tool call still requires signing in with a Vammo account and runs with that person's own permissions.
+Plugins that connect Claude Code, Codex and Claude chat to Vammo systems: the Vammo Work Tracker, Vammo Apps and Lumen. The repository is public so that everyone at Vammo can install it without GitHub access; it contains no credentials. Every tool call still requires signing in with a Vammo account and runs with that person's own permissions.
 
 ## vammo-work-tracker
 
@@ -122,6 +122,45 @@ Add `"vammo-apps@vammo": true` to `enabledPlugins` in the managed settings shown
 ### Keeping the skill in sync
 
 The skill's source of truth is `integrations/claude-skill/vammo-apps` in the Vammo Apps repository (it is tested against the platform's real tool list). Copy it here when it changes and bump `version` in `plugins/vammo-apps/.claude-plugin/plugin.json`, `.mcp.json` (`X-Vammo-Plugin`) and `.claude-plugin/marketplace.json`.
+
+## lumen
+
+The plugin installs:
+- the remote MCP server of [Lumen](https://lumen.vammo.com) (`https://lumen.vammo.com/mcp`), Vammo's cost and infrastructure console;
+- the remote MCP server of lumen-orbit (`https://lumen-orbit.vammo.com/mcp`), the guided development lifecycle: a change goes from a simple input through the stages `spec → build → quality → approval → gitflow → deploy → feedback`, and every move is written to an audit record;
+- the `spec` skill, which takes a production incident or a need to "ready to build": it proposes size and risk, asks only what is missing, writes the docs the depth asks for in Vammo Work Docs, and creates the work item only after the person says "go build".
+
+Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", the runner of each stage, abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you.
+
+It is for the development team only. Each developer installs it; there is no organization-wide rollout (no managed settings, no claude.ai upload). The servers decide what a person can use, not the plugin: lumen-orbit needs the Lumen `LIFECYCLE` permission. `ADMIN` has it, and a Lumen admin gives it to the `DEVELOPER` and `TECH LEAD` roles in Lumen Admin. Other roles get a refusal.
+
+### Moving from a manual setup
+
+Do this before you install. If you added Lumen's MCP by hand with a pasted `lmn_` token, remove it so tools are not duplicated or shadowed, and stop using that token for MCP:
+- `claude mcp remove lumen`
+- in Codex, remove the `[mcp_servers.lumen]` block from `~/.codex/config.toml`.
+
+You can revoke the token in Lumen if nothing else uses it.
+
+### Claude Code
+
+```bash
+claude plugin marketplace add leopardaelectric/vammo-agent-plugins
+claude plugin install lumen@vammo
+```
+
+Restart Claude Code and run `/mcp`. Select `plugin:lumen:lumen` and choose **Authenticate**, then do the same for `plugin:lumen:lumen-orbit`.
+
+### Codex
+
+```bash
+codex plugin marketplace add leopardaelectric/vammo-agent-plugins
+codex plugin add lumen@vammo
+codex mcp login lumen
+codex mcp login lumen-orbit
+```
+
+The notes on `CODEX_HOME` and the credential store in the work tracker section apply here too.
 
 ## Changing a plugin
 
