@@ -130,9 +130,17 @@ The plugin installs:
 - the remote MCP server of lumen-orbit (`https://lumen-orbit.vammo.com/mcp`), the guided development lifecycle: a change goes from a simple input through the stages `spec → build → quality → approval → gitflow → deploy → feedback`, and every move is written to an audit record;
 - the `spec` skill, which takes a production incident or a need to "ready to build": it proposes size and risk, asks only what is missing, writes the docs the depth asks for in Vammo Work Docs, and creates the work item only after the person says "go build".
 
-Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", the runner of each stage, abandoning a Change) are forms that orbit shows to you, not answers from the agent.
+Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", the runner of each stage, abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you.
 
 It is for the development team only. Each developer installs it; there is no organization-wide rollout (no managed settings, no claude.ai upload). The servers decide what a person can use, not the plugin: lumen-orbit needs the Lumen `LIFECYCLE` permission. `ADMIN` has it, and a Lumen admin gives it to the `DEVELOPER` and `TECH LEAD` roles in Lumen Admin. Other roles get a refusal.
+
+### Moving from a manual setup
+
+Do this before you install. If you added Lumen's MCP by hand with a pasted `lmn_` token, remove it so tools are not duplicated or shadowed, and stop using that token for MCP:
+- `claude mcp remove lumen`
+- in Codex, remove the `[mcp_servers.lumen]` block from `~/.codex/config.toml`.
+
+You can revoke the token in Lumen if nothing else uses it.
 
 ### Claude Code
 
@@ -153,14 +161,6 @@ codex mcp login lumen-orbit
 ```
 
 The notes on `CODEX_HOME` and the credential store in the work tracker section apply here too.
-
-### Moving from a manual setup
-
-If you added Lumen's MCP by hand with a pasted `lmn_` token, remove it so tools are not duplicated, and stop using that token for MCP:
-- `claude mcp remove lumen`
-- `codex mcp remove lumen`
-
-You can revoke the token in Lumen if nothing else uses it.
 
 ## Changing a plugin
 

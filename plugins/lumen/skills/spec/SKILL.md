@@ -5,7 +5,9 @@ description: Take a change from a simple input to "ready to build" in lumen-orbi
 
 # Spec
 
-A Change starts in Spec from a simple input and leaves it "ready to build". You do the work through the `lumen-orbit` tools; the person makes every decision in a form that lumen-orbit shows. Never answer a form's question yourself, and never pass a tool's fallback argument (`answer`, `runners`, `reason`) unless the tool said the client cannot show forms.
+A Change starts in Spec from a simple input and leaves it "ready to build". You do the work through the `lumen-orbit` tools; the person makes every decision (size and risk, answers, "not reproducible", the work item key, "go build" and the runners, abandoning). lumen-orbit asks them in a form when the client can show one. Never answer a form's question yourself.
+
+If the client cannot show forms, lumen-orbit takes the values from your arguments and records them as yours, not as the person's. So before each of those calls, ask the person in the chat and pass exactly what they said: their size and risk to `spec_size_set`, their answer to `spec_answer` (`answer`), their runners to `spec_go` (`runners`), their reason to `spec_not_reproducible_record` and `change_abandon` (`reason`), and only the work item key they confirmed as `workItemKey`. Never fill those arguments with your own choice.
 
 If the `lumen-orbit` tools are missing, the person is not signed in: in Claude Code, run `/mcp`, select `plugin:lumen:lumen-orbit` and choose **Authenticate**; in Codex, run `codex mcp login lumen-orbit` and start a new session. Before the first Change of a session, call `lifecycle_identity_get`: it returns who the person is to lumen-orbit and their `LIFECYCLE` actions. Without `EXECUTE`, or on a refusal that names `LIFECYCLE`, the person's Lumen role does not include the lifecycle: stop and tell them to ask a Lumen admin.
 
@@ -18,8 +20,8 @@ Pass your model id as `model` on every `spec_*` and `change_*` call that takes i
    - `need`: anything else, in one or a few lines.
    Call `spec_start` with `kind`, `text` (the input in the person's words), `incidentLink` for an incident, any `docLinks`, and `workItemKey` only if the person already has a work item for it. Keep the returned `changeId`.
 2. **Read before asking.** Read the input, the affected code and the docs it links. Ask the person only what you cannot resolve from them, one question per `spec_answer` call.
-3. **Propose size and risk.** Call `spec_size_set` with `size` (`S`, `M`, `L`), `risk` (`low`, `medium`, `high`), the affected `repos` and your reason. The person confirms or changes them in the form.
-4. **Write the docs at the depth.** The depth is the deepest level the confirmed size or risk reaches:
+3. **Propose size and risk.** Tell the person your proposed size (`S`, `M`, `L`), risk (`low`, `medium`, `high`), the affected repos and why. Call `spec_size_set` with `size`, `risk`, `repos` and `reason`; the person confirms or changes them in the form (without forms, pass the values they agreed to in the chat).
+4. **Write the docs at the depth.** Call `spec_ready`: its `doc:<kind>` items are the docs this Change needs, set by lumen-orbit from the confirmed size and risk. Write those, no more. Today the levels are (lumen-orbit's list wins if they differ):
 
    | Level | Size or risk | Docs |
    | --- | --- | --- |
@@ -27,7 +29,7 @@ Pass your model id as `model` on every `spec_*` and `change_*` call that takes i
    | planned | `M`, `medium` | acceptance criteria, plan |
    | full | `L`, `high` | acceptance criteria, plan, requirement, ERD |
 
-   Write each doc in Vammo Work Docs with the Vammo Work Tracker MCP, on the person's account, from the templates in [references/templates.md](references/templates.md). Keep each doc to what this Change needs. Then call `spec_doc_record` with `kind`, the Vammo Work `docId`, its `version` and the sha256 (lowercase hex) of the exact content you saved. After each edit of a doc, record the new version.
+   Write each doc in Vammo Work Docs with the Vammo Work Tracker MCP, on the person's account, from the templates in [references/templates.md](references/templates.md). Keep each doc to what this Change needs. Then read the doc back from Vammo Work and call `spec_doc_record` with `kind`, the `docId`, its `version` and the sha256 (lowercase hex) of the content as Vammo Work stores it, not of your draft. After each edit of a doc, record the new version.
 5. **Incident evidence.** For an incident, write a check that reproduces the error (a test or a script), run it on the current commit and call `spec_check_record` with `path`, `command`, the 40-character `commit` and the `exitCode`. The latest check must fail. If the error cannot be reproduced, call `spec_not_reproducible_record`; the person gives the reason in the form.
 6. **Ready to build.** Call `spec_ready` and resolve each item of `missing` in order: `size_and_risk`, `doc:<kind>`, `reproducing_check`, then `go_build` and `work_item`. Tell the person what is still missing in plain words.
 7. **Go build.** When only `go_build` and `work_item` are left, ask the person if they want to go build. If yes, call `spec_go`; lumen-orbit asks them to confirm and to choose the runner of each stage (`laptop` or `cloud`).

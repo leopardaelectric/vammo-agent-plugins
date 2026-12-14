@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 const plugin = fileURLToPath(new URL('..', import.meta.url));
+const self = fileURLToPath(import.meta.url);
 const repo = join(plugin, '..', '..');
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
 const files = dir =>
@@ -39,9 +40,9 @@ test('every skill has name and description frontmatter', () => {
   const skills = files(join(plugin, 'skills')).filter(f => f.endsWith('SKILL.md'));
   assert.ok(skills.length > 0);
   for (const skill of skills) {
-    const front = readFileSync(skill, 'utf8').match(/^---\n([\s\S]*?)\n---\n/);
+    const front = readFileSync(skill, 'utf8').match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
     assert.ok(front, `${skill} has no frontmatter`);
-    assert.match(front[1], /^name: \S+$/m, skill);
+    assert.match(front[1], /^name: \S+\r?$/m, skill);
     assert.match(front[1], /^description: \S.+$/m, skill);
   }
 });
@@ -56,11 +57,16 @@ const credentialLike = [
   /\bBearer\s+[A-Za-z0-9._~+/-]{16,}/,
 ];
 
-test('no token or credential-like value in the plugin files', () => {
-  for (const file of files(plugin).filter(f => !f.endsWith('.test.mjs'))) {
+test('no token or credential-like value in the plugin files, the README or the marketplace', () => {
+  const scanned = [
+    ...files(plugin).filter(f => f !== self),
+    join(repo, 'README.md'),
+    join(repo, '.claude-plugin', 'marketplace.json'),
+  ];
+  for (const file of scanned) {
     const text = readFileSync(file, 'utf8');
     for (const pattern of credentialLike)
-      assert.doesNotMatch(text, pattern, `${relative(plugin, file)} matches ${pattern}`);
+      assert.doesNotMatch(text, pattern, `${relative(repo, file)} matches ${pattern}`);
   }
 });
 

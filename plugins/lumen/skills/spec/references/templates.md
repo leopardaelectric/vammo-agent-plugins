@@ -1,6 +1,6 @@
 # Spec doc templates
 
-One section per doc kind. A Change writes the docs its depth asks for: `S` or `low` → acceptance criteria; `M` or `medium` → also the plan; `L` or `high` → also the requirement and the ERD. Fill only what this Change needs; drop a heading that has nothing to say.
+One section per doc kind. A Change writes the docs `spec_ready` lists as `doc:<kind>`. Fill only what this Change needs; drop a heading that has nothing to say.
 
 ## Acceptance criteria (`acceptance_criteria`)
 
