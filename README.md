@@ -36,7 +36,7 @@ Where the login is kept depends on `mcp_oauth_credentials_store` in the Codex `c
 
 ### For the whole organization (Claude Team or Enterprise)
 
-An Owner adds this to **claude.ai → Organization settings → Claude Code → Managed settings**. Every member who uses Claude Code with the organization account then gets the plugin installed and enabled automatically:
+An Owner adds this to **claude.ai → Organization settings → Claude Code → Managed settings**. Vammo has two organizations, Vammo and VammoAux, and each one has its own managed settings, so the Owner saves the same JSON in both. Every member who uses Claude Code with the organization account then gets the plugin installed and enabled automatically:
 
 ```json
 {
@@ -46,11 +46,19 @@ An Owner adds this to **claude.ai → Organization settings → Claude Code → 
       "autoUpdate": true
     }
   },
-  "enabledPlugins": { "vammo-work-tracker@vammo": true }
+  "enabledPlugins": { "vammo-work-tracker@vammo": true },
+  "permissions": {
+    "allow": [
+      "mcp__claude_ai_Vammo_Apps__vammo_skills_consultar",
+      "mcp__plugin_vammo-apps_vammo-apps__vammo_skills_consultar"
+    ]
+  }
 }
 ```
 
 Each person still authenticates once with `/mcp`.
+
+The `permissions.allow` rules let Claude Code read the Vammo skills library without a permission prompt. `vammo_skills_consultar` only reads: it lists the skills a person can use and returns a skill's files. The first rule is for the organization's Vammo Apps connector on claude.ai, and the second one is for the `vammo-apps` plugin of this marketplace. Without the rule, `claude -p` and other sessions that cannot ask the person stop at the prompt, and the agent does not read the skill. The write tool, `vammo_skills`, is not in the list: it still asks before each change.
 
 ### Claude chat on the web and desktop (Claude Team or Enterprise)
 
