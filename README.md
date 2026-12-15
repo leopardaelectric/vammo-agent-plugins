@@ -114,6 +114,13 @@ codex plugin add vammo-apps@vammo
 codex mcp login vammo-apps
 ```
 
+Then add one line to your global Codex instructions, so Codex reads the matching Vammo skill before it plans a prototype, deck, page or document. Without it, Codex rarely looks for the skills: in a test with a prototype request, it found and followed the skill in 1 of 6 runs without the line and in 5 of 6 with it. The step is manual: if you installed the plugin before, run only this step. With more than one `CODEX_HOME` (for example in Orca), run it once per `CODEX_HOME`.
+
+```bash
+f="${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+grep -qs 'vammo_skills_consultar' "$f" || printf '%s\n' 'Antes de criar ou planejar um protótipo, deck, página ou documento, consulte o Vammo Skills: chame `vammo_skills_consultar` (accion `listar`) no MCP Vammo Apps, leia com `accion: leer` a skill que coincide com a tarefa e siga o SKILL.md dela.' >> "$f"
+```
+
 ### Claude chat on the web and desktop (Claude Team or Enterprise)
 
 Most Vammo Apps users are not engineers, so this is the main channel:
