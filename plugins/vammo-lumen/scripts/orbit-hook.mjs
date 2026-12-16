@@ -36,7 +36,7 @@ function run() {
 
   let executable;
   try {
-    executable = managedOrbit(start) ?? 'orbit';
+    executable = managedOrbit(start);
   } catch (error) {
     return warn(error.message);
   }

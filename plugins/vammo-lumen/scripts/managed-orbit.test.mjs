@@ -111,6 +111,7 @@ if (process.env.MODE === 'signature' || !args.includes('https://token.actions.gi
           HOME: fixtureHome,
           PATH: tools,
           MODE: mode,
+          ORBIT_URL: mode === 'configured' ? 'https://orbit.invalid' : '',
           ASSETS: assets,
           TRACE: trace,
           ORBIT_EVENT: input,
@@ -124,11 +125,23 @@ if (process.env.MODE === 'signature' || !args.includes('https://token.actions.gi
   };
 }
 
+test('both clients reject missing and invalid pins without downloading or using Orbit on PATH', { skip: !supported }, async t => {
+  const f = fixture(t);
+  writeFileSync(f.independent, `#!/usr/bin/env node
+require('node:fs').appendFileSync(process.env.TRACE, JSON.stringify({ tool: 'orbit' }) + '\\n');
+`, { mode: 0o755 });
+  for (const tag of [undefined, null, 'latest']) {
+    f.pin(tag);
+    for (const agent of ['claude', 'codex']) {
+      const warning = await f.startup(agent, 'configured');
+      assert.deepEqual(Object.keys(warning), ['systemMessage']);
+      assert.deepEqual(f.calls(), []);
+    }
+  }
+});
+
 test('trusted startup installs the same pin in both clients without the CLI or login and upgrades on a changed pin', { skip: !supported }, async t => {
   const f = fixture(t);
-  f.pin(null);
-  assert.equal(await f.startup('codex'), undefined);
-  assert.deepEqual(f.calls(), []);
   assert.equal(existsSync(f.independent), false);
   assert.equal(existsSync(f.verifierOnPath), false);
 

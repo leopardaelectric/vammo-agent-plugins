@@ -22,7 +22,6 @@ function verifiedBinary(directory) {
 
 export function managedOrbit(allowInstall) {
   const { tag } = JSON.parse(readFileSync(new URL('./orbit-release.json', import.meta.url), 'utf8'));
-  if (tag === null) return null;
   if (typeof tag !== 'string' || !releaseTag.test(tag)) {
     throw new Error('The plugin does not contain a valid Orbit release pin.');
   }

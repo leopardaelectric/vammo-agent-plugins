@@ -6,7 +6,7 @@ function run(kind) {
   const start = kind === 'session-start';
   if (!start && (kind !== 'post-tool-use' || !process.env.ORBIT_URL)) return;
   const executable = managedOrbit(start);
-  if (!executable || !process.env.ORBIT_URL) return;
+  if (!process.env.ORBIT_URL) return;
   const result = spawnSync(executable, ['hook', kind], {
     input: readFileSync(0),
     encoding: 'utf8',
