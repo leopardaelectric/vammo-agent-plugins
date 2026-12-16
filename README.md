@@ -202,6 +202,23 @@ node plugins/vammo-lumen/scripts/install-orbit.mjs "$ORBIT_RELEASE_TAG"
 Set `ORBIT_RELEASE_TAG` to the chosen tag before running the command. The
 installer verifies the tag's signed checksum manifest and the binary digest.
 
+### Orbit hooks
+
+Put `orbit` on the agent's `PATH` and set `ORBIT_URL` to your HTTPS Orbit base
+URL. Run `orbit login` with the public `ORBIT_CLIENT_ID` configured for the
+issuer. In your task checkout, set `ORBIT_CHANGE_ID` or load a Change with
+`orbit start --mode new --change-id "$ORBIT_CHANGE_ID"`.
+
+- **Claude Code.** Run Claude Code with Node.js on its `PATH`. The plugin runs
+  `orbit start` at startup, resume, and clear, then `orbit edit <path>` after
+  file and notebook edits. Orbit returns the task or path context to Claude.
+- **Codex.** Run `orbit hooks install --agent codex` and review and trust the
+  hooks in Codex. They load the Change at session start and request path context
+  after edits.
+
+Both integrations use the task checkout as the working directory. If Orbit
+cannot load context, the hook reports the failure and the session continues.
+
 ## Changing a plugin
 
 The plugin's `.mcp.json` sends `X-Vammo-Plugin: vammo-work-tracker@<version>` so the work tracker can show administrators who connected through the plugin. Claude Code reads `headers` and Codex reads `http_headers`; keep both, with the plugin version.
