@@ -1,0 +1,6 @@
+{
+  "name": "vammo-lumen",
+  "version": "0.4.0",
+  "description": "Connects Codex to Lumen and Orbit and loads Orbit task and edit context.",
+  "hooks": "./hooks/codex.json"
+}

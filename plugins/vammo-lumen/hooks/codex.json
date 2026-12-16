@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/orbit-codex-hook.mjs\" session-start",
+            "timeout": 140
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^apply_patch$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/scripts/orbit-codex-hook.mjs\" post-tool-use",
+            "timeout": 4
+          }
+        ]
+      }
+    ]
+  }
+}

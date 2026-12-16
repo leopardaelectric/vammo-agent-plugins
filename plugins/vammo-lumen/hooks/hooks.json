@@ -6,8 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/orbit-hook.mjs\"",
-            "timeout": 18
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/orbit-hook.mjs\" session-start",
+            "timeout": 140
           }
         ]
       }

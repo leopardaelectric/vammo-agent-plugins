@@ -190,34 +190,49 @@ codex mcp login lumen-orbit
 
 The notes on `CODEX_HOME` and the credential store in the work tracker section apply here too.
 
-### Orbit CLI
+### Orbit CLI and hooks
 
-On macOS or Linux, choose an exact published `orbit-vMAJOR.MINOR.PATCH` tag.
-With Node.js, curl, and Cosign 3 on your path, run this from a repository checkout.
+Each managed plugin release records one exact Orbit CLI tag in
+`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.4.0 pins
+`orbit-v0.1.0`. On macOS and Linux (amd64
+and arm64), the first trusted startup installs the pinned CLI if needed.
+A later plugin release with a changed pin prepares the new version on startup.
+For installation and upgrades, the agent needs Node.js, curl, and GitHub CLI
+(`gh`) already authenticated to `github.com` with read access to
+`leopardaelectric/lumen-orbit`. The hook uses that session to download only
+the pinned release. A verified cache hit needs no GitHub access.
 
-```sh
-node plugins/vammo-lumen/scripts/install-orbit.mjs "$ORBIT_RELEASE_TAG"
-```
+The plugin downloads its own Cosign verifier and checks the platform-specific
+SHA-256 before executing it. It verifies the Orbit checksum bundle against the
+GitHub Actions issuer and release workflow at the exact tag, then checks the
+binary against the signed manifest. The executable is published together with
+its verification receipt. A failed upgrade retains the previous managed version
+and leaves independent Orbit installations intact.
 
-Set `ORBIT_RELEASE_TAG` to the chosen tag before running the command. The
-installer verifies the tag's signed checksum manifest and the binary digest.
+The managed executable lives under
+`~/.local/share/vammo-lumen/orbit/<platform>-<arch>/<tag>/orbit`, using the Node
+architecture name (`x64` or `arm64`). Set `ORBIT_URL` to your HTTPS Orbit base
+URL and `ORBIT_CLIENT_ID` to your registered public client. Run the managed
+executable with `login` and complete device consent. Select an active Change in
+the checkout with `ORBIT_CHANGE_ID` or run
+`start --mode new --change-id "$ORBIT_CHANGE_ID"` using that executable.
 
-### Orbit hooks
+- **Claude Code.** To update an installed plugin, run
+  `claude plugin marketplace update vammo` and
+  `claude plugin update vammo-lumen@vammo`, then restart Claude Code.
+  The plugin loads task context at startup, resume and clear,
+  and path context after file and notebook edits.
+- **Codex.** Run `codex plugin marketplace upgrade vammo` to refresh an
+  installed marketplace. Review and explicitly trust the bundled plugin hooks. Review
+  them again when Codex flags a changed plugin version. After trust, the
+  startup hook can prepare Orbit even when no CLI is on your path.
+  The bundled hooks pass startup and `apply_patch` events to the managed CLI.
+  Existing hooks installed separately by `orbit hooks install --agent codex`
+  remain independent. Review those registrations to avoid duplicate context.
 
-Put `orbit` on the agent's `PATH` and set `ORBIT_URL` to your HTTPS Orbit base
-URL. Run `orbit login` with the public `ORBIT_CLIENT_ID` configured for the
-issuer. In your task checkout, set `ORBIT_CHANGE_ID` or load a Change with
-`orbit start --mode new --change-id "$ORBIT_CHANGE_ID"`.
-
-- **Claude Code.** Run Claude Code with Node.js on its `PATH`. The plugin runs
-  `orbit start` at startup, resume, and clear, then `orbit edit <path>` after
-  file and notebook edits. Orbit returns the task or path context to Claude.
-- **Codex.** Run `orbit hooks install --agent codex` and review and trust the
-  hooks in Codex. They load the Change at session start and request path context
-  after edits.
-
-Both integrations use the task checkout as the working directory. If Orbit
-cannot load context, the hook reports the failure and the session continues.
+Both integrations use the task checkout as the working directory. A failed
+installation or context request reports a warning and the session continues.
+The standalone installer remains available for independent installations.
 
 ## Changing a plugin
 

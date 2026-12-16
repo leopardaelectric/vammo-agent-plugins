@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { releaseTag } from './install-orbit.mjs';
 
 const plugin = fileURLToPath(new URL('..', import.meta.url));
 const self = fileURLToPath(import.meta.url);
@@ -14,6 +15,7 @@ const files = dir =>
   );
 
 const manifest = readJson(join(plugin, '.claude-plugin', 'plugin.json'));
+const codexManifest = readJson(join(plugin, '.codex-plugin', 'plugin.json'));
 const marketplace = readJson(join(repo, '.claude-plugin', 'marketplace.json'));
 const servers = readJson(join(plugin, '.mcp.json')).mcpServers;
 
@@ -24,6 +26,18 @@ test('plugin and marketplace versions match', () => {
   assert.equal(entries.length, 1);
   assert.equal(entries[0].source, `./plugins/${manifest.name}`);
   assert.equal(entries[0].version, manifest.version);
+  assert.equal(codexManifest.name, manifest.name);
+  assert.equal(codexManifest.version, manifest.version);
+});
+
+test('the distributed plugin pins a CLI release and registers both startup hooks', () => {
+  const pin = readJson(join(plugin, 'scripts', 'orbit-release.json'));
+  assert.match(pin.tag, releaseTag);
+  for (const file of ['hooks/hooks.json', codexManifest.hooks]) {
+    const events = readJson(join(plugin, file)).hooks;
+    assert.equal(events.SessionStart.length, 1);
+    assert.equal(events.PostToolUse.length, 1);
+  }
 });
 
 test('both MCP servers are https and carry the plugin version header', () => {
