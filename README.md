@@ -190,6 +190,18 @@ codex mcp login lumen-orbit
 
 The notes on `CODEX_HOME` and the credential store in the work tracker section apply here too.
 
+### Orbit CLI
+
+On macOS or Linux, choose an exact published `orbit-vMAJOR.MINOR.PATCH` tag.
+With Node.js, curl, and Cosign 3 on your path, run this from a repository checkout.
+
+```sh
+node plugins/vammo-lumen/scripts/install-orbit.mjs "$ORBIT_RELEASE_TAG"
+```
+
+Set `ORBIT_RELEASE_TAG` to the chosen tag before running the command. The
+installer verifies the tag's signed checksum manifest and the binary digest.
+
 ## Changing a plugin
 
 The plugin's `.mcp.json` sends `X-Vammo-Plugin: vammo-work-tracker@<version>` so the work tracker can show administrators who connected through the plugin. Claude Code reads `headers` and Codex reads `http_headers`; keep both, with the plugin version.
