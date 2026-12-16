@@ -42,7 +42,7 @@
       "name": "vammo-lumen",
       "source": "./plugins/vammo-lumen",
       "description": "Lumen and lumen-orbit MCP servers (Lumen sign-in) plus the spec skill, which takes an incident or a need to \"ready to build\" in the guided development lifecycle.",
-      "version": "0.3.0"
+      "version": "0.4.0"
     }
   ],
   "allowCrossMarketplaceDependenciesOn": [

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { arch, platform, tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const plugin = fileURLToPath(new URL('..', import.meta.url));
 const { hooks } = JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8'));
+const { tag } = JSON.parse(readFileSync(join(plugin, 'scripts', 'orbit-release.json'), 'utf8'));
 const response = { level: 'high', levelUp: true, knowledge: [{ id: 'fixture' }] };
 
 function fixture(t) {
@@ -15,7 +17,9 @@ function fixture(t) {
   t.after(() => rmSync(checkout, { recursive: true, force: true }));
   mkdirSync(join(checkout, 'node-bin'));
   symlinkSync(process.execPath, join(checkout, 'node-bin', 'node'));
-  writeFileSync(join(checkout, 'orbit'), [
+  const cached = join(checkout, '.local', 'share', 'vammo-lumen', 'orbit', `${platform()}-${arch()}`, tag);
+  mkdirSync(cached, { recursive: true });
+  const executable = [
     '#!/usr/bin/env node',
     'if (process.env.ORBIT_FIXTURE === "timeout") setInterval(() => {}, 1000);',
     'else if (process.env.ORBIT_FIXTURE === "failure") {',
@@ -25,18 +29,22 @@ function fixture(t) {
     '} else if (process.env.ORBIT_FIXTURE === "invalid") console.log("invalid response");',
     'else console.log(JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2), ...'
       + JSON.stringify(response) + ' }));',
-  ].join('\n'), { mode: 0o755 });
+  ].join('\n');
+  writeFileSync(join(cached, 'orbit'), executable, { mode: 0o755 });
+  writeFileSync(join(cached, 'sha256'), createHash('sha256').update(executable).digest('hex'));
   return checkout;
 }
 
 function invoke(checkout, payload, mode = '', hasOrbit = true, orbitUrl = 'http://127.0.0.1') {
   const [{ hooks: [hook] }] = hooks[payload.hook_event_name ?? 'SessionStart'];
   const nodeBin = join(checkout, 'node-bin');
-  const path = hasOrbit ? [checkout, nodeBin].join(delimiter) : nodeBin;
   const result = spawnSync('/bin/sh', ['-c', hook.command], {
     input: typeof payload === 'string' ? payload : JSON.stringify(payload),
     encoding: 'utf8',
-    env: { CLAUDE_PLUGIN_ROOT: plugin, PATH: path, ORBIT_FIXTURE: mode, ORBIT_URL: orbitUrl },
+    env: {
+      CLAUDE_PLUGIN_ROOT: plugin, HOME: hasOrbit ? checkout : join(checkout, 'empty-home'),
+      PATH: nodeBin, ORBIT_FIXTURE: mode, ORBIT_URL: orbitUrl,
+    },
     timeout: 6_000,
   });
   assert.equal(result.error, undefined);
@@ -95,7 +103,7 @@ test('hook errors report the cause without injecting fake context or blocking Cl
     [edit, 'failure', true, /Orbit edit.*exit 1/],
     [edit, 'invalid', true, /Orbit edit.*invalid JSON/],
     [edit, 'timeout', true, /Orbit edit.*timed out/],
-    [start, '', false, /Orbit start.*PATH/],
+    [start, '', false, /Download cosign-/],
     [{ ...start, cwd: 'relative' }, '', true, /Orbit start.*cwd/],
     [{ ...edit, tool_input: {} }, '', true, /Orbit edit.*file path/],
     ['{', '', true, /Orbit hook.*Claude Code event/],

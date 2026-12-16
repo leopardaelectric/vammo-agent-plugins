@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { managedOrbit } from './managed-orbit.mjs';
 
 const editPaths = new Map([
   ['Edit', 'file_path'],
@@ -17,11 +18,13 @@ function warn(message) {
 }
 
 function run() {
-  if (!process.env.ORBIT_URL) return;
-
   let payload;
   try {
-    payload = JSON.parse(readFileSync(0, 'utf8'));
+    const input = readFileSync(0, 'utf8');
+    // Claude Code's initialization-only startup can invoke the hook without a payload.
+    payload = process.argv[2] === 'session-start' && input.length === 0
+      ? { hook_event_name: 'SessionStart' }
+      : JSON.parse(input);
   } catch {
     return warn('Orbit hook could not read the Claude Code event.');
   }
@@ -29,7 +32,15 @@ function run() {
   const event = payload?.hook_event_name;
   const start = event === 'SessionStart';
   const pathKey = event === 'PostToolUse' && editPaths.get(payload.tool_name);
-  if (!start && !pathKey) return;
+  if (!start && (!pathKey || !process.env.ORBIT_URL)) return;
+
+  let executable;
+  try {
+    executable = managedOrbit(start) ?? 'orbit';
+  } catch (error) {
+    return warn(error.message);
+  }
+  if (!process.env.ORBIT_URL) return;
 
   const command = start ? 'start' : 'edit';
   const cwd = payload.cwd;
@@ -41,7 +52,7 @@ function run() {
     return warn('Orbit edit skipped: Claude Code did not provide a file path.');
   }
 
-  const result = spawnSync('orbit', start ? ['start'] : ['edit', path], {
+  const result = spawnSync(executable, start ? ['start'] : ['edit', path], {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
