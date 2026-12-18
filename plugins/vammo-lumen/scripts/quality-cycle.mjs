@@ -1,0 +1,414 @@
+// Clean-session AI review for Quality (SUB-4 4.3). Orbit selects a Change for AI review and hands
+// the plugin a sample; the plugin fetches the diff from GitHub, runs the review in a clean session
+// of the developer's own account (never in CI) and returns builder evidence that validates against
+// the Quality contract v1, plus a verdict proposal that Orbit recomputes. Every outside system is a
+// port (identity, github, session, ledger), so the tests use doubles and never call a model.
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import {
+  BLOCKS,
+  PERMISSION,
+  ROUND_LIMIT,
+  SEVERITIES,
+  array,
+  blockRef,
+  checkBuilderEvidence,
+  checkVerdict,
+  digest,
+  int,
+  label,
+  literal,
+  nullable,
+  object,
+  oneOf,
+  positive,
+  repo,
+  subject,
+  uuid,
+} from './quality-contract.mjs';
+
+export const TOOL = 'vammo-lumen';
+const RUNNER = 'session:developer';
+const MAX_EVIDENCE = 20_000;
+
+export const sha256 = text => createHash('sha256').update(text).digest('hex');
+/** JSON with sorted keys, so a hash does not depend on key order. */
+export const canonical = value =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]]))
+      : v
+  );
+const digestOf = value => sha256(canonical(value));
+/** A conservative estimate made before the call: about four bytes per token. */
+export const estimateTokens = text => Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
+
+const toolVersion = JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version;
+
+/** The prompt is pinned: its version and the SHA-256 of its template live in quality-prompt.json. */
+export function loadPrompt(read = name => readFileSync(new URL(name, import.meta.url), 'utf8')) {
+  const pin = JSON.parse(read('quality-prompt.json'));
+  const template = read('quality-prompt.md');
+  if (label(pin.version, 'version').length > 0 || sha256(template) !== pin.sha256) {
+    throw new Error('The review prompt does not match its pin.');
+  }
+  return { version: pin.version, digest: pin.sha256, template };
+}
+
+const text = max => (value, path) =>
+  typeof value === 'string' && value.length > 0 && value.length <= max ? [] : [`${path}: invalid`];
+
+/** What Orbit hands the plugin. Strict: a diff, a patch or a `verified` flag is an unknown key. */
+const checkSample = object(
+  {
+    version: literal(1),
+    changeId: uuid,
+    generation: positive,
+    scope: label,
+    processVersion: label,
+    promptVersion: label,
+    model: label,
+    step: label,
+    block: label,
+    author: object({ account: label, session: label }),
+    subjects: array(subject, { min: 1, max: 20 }),
+    context: array(object({ name: label, digest, content: text(200_000) }), { max: 50 }),
+    rounds: object({ used: int(0, ROUND_LIMIT), limit: literal(ROUND_LIMIT) }),
+  },
+  [s => new Set(s.subjects.map(x => x.repo)).size === s.subjects.length, 'One subject per repo'],
+  [s => new Set(s.context.map(x => x.name)).size === s.context.length, 'Duplicate context document']
+);
+
+/** What the reviewer answers for each defect. The evidence is prose and stays on this machine. */
+const checkRawFinding = object(
+  {
+    repo,
+    severity: oneOf(SEVERITIES),
+    criterion: label,
+    blocks: oneOf(BLOCKS),
+    cause: label,
+    evidence: text(MAX_EVIDENCE),
+    reproduction: nullable(digest),
+    block: nullable(blockRef),
+  },
+  [
+    f => (f.severity === 'blocker') === (f.blocks === 'experiment' || f.blocks === 'certification'),
+    'Only a blocker stops the experiment or the certification',
+  ]
+);
+
+const usageOf = value =>
+  value && Number.isInteger(value.inputTokens) && value.inputTokens >= 0
+  && Number.isInteger(value.outputTokens) && value.outputTokens >= 0
+    ? { inputTokens: value.inputTokens, outputTokens: value.outputTokens }
+    : null;
+
+const isLabel = value => label(value, 'value').length === 0;
+const rank = severity => SEVERITIES.indexOf(severity);
+
+export function memoryLedger() {
+  const states = new Map();
+  return {
+    read: key => (states.has(key) ? structuredClone(states.get(key)) : null),
+    write: (key, state) => states.set(key, structuredClone(state)),
+  };
+}
+
+/** The local record of rounds, findings and evidence, kept across sessions and restarts. */
+export function fileLedger(directory = join(homedir(), '.local', 'state', 'vammo-lumen', 'quality')) {
+  const path = key => join(directory, `${sha256(key)}.json`);
+  return {
+    read(key) {
+      try {
+        return JSON.parse(readFileSync(path(key), 'utf8'));
+      } catch (error) {
+        if (error.code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+    write(key, state) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const staging = `${path(key)}.${process.pid}.tmp`;
+      writeFileSync(staging, JSON.stringify(state), { mode: 0o600 });
+      renameSync(staging, path(key));
+    },
+  };
+}
+
+function assertValid(issues, what) {
+  if (issues.length > 0) throw new Error(`The plugin built an invalid ${what}: ${issues.join('; ')}`);
+}
+
+function verdictOf(sample, result, used, findings, code = 0) {
+  const verdict = {
+    version: 1,
+    changeId: sample.changeId,
+    generation: sample.generation,
+    subjects: sample.subjects,
+    result,
+    advance: PERMISSION[result],
+    code,
+    rounds: { used, limit: ROUND_LIMIT },
+    findings: [...findings].sort((a, b) => a.fingerprint.localeCompare(b.fingerprint)),
+  };
+  assertValid(checkVerdict(verdict), 'verdict');
+  return verdict;
+}
+
+/** The findings of the last recorded round: what is still open when a person takes over. */
+function residual(state) {
+  const last = state.rounds.findLast(round => Array.isArray(round.findings));
+  return (last?.findings ?? []).map(fingerprint => state.findings[fingerprint].finding);
+}
+
+/**
+ * Runs one automatic review round for a sample, or says why it cannot. Outcomes:
+ * - `refused`: the input is not acceptable (sample, prompt, context, identity); nothing is consumed.
+ * - `pending`: something is uncertain or unavailable before the review starts; nothing is consumed.
+ * - `reviewed`: a round ran; `verdict.result` is passed, failed or inconclusive.
+ * - `escalated`: a person must review (`human_review_required`), with the selection and evidence kept.
+ */
+export async function reviewSample(sample, ports) {
+  const { identity, github, session, ledger, ids = randomUUID, prompt: readPrompt = loadPrompt } = ports;
+  const refused = (reason, extra = {}) => ({ status: 'refused', reason, ...extra });
+  const pending = reason => ({ status: 'pending', reason });
+
+  const issues = checkSample(sample, 'sample');
+  if (issues.length > 0) return refused('invalid_sample', { issues });
+  if (sample.context.some(doc => sha256(doc.content) !== doc.digest)) return refused('context_digest_mismatch');
+
+  let prompt;
+  try {
+    prompt = readPrompt();
+  } catch {
+    return refused('prompt_unverified');
+  }
+  if (prompt.version !== sample.promptVersion) return refused('prompt_version_mismatch');
+
+  let who;
+  try {
+    who = await identity.whoami();
+  } catch {
+    return pending('identity_uncertain');
+  }
+  if (who?.verified !== true || !isLabel(who.account)) return pending('identity_uncertain');
+  if (who.account !== sample.author.account) return refused('wrong_account');
+
+  const key = `${sample.changeId}:${sample.scope}`;
+  let state;
+  try {
+    state = ledger.read(key);
+  } catch {
+    return pending('ledger_unreadable');
+  }
+  // The first selection is kept as it came, whatever happens afterwards.
+  state ??= { selection: { digest: digestOf(sample), sample }, rounds: [], findings: {}, evidence: [] };
+  const save = () => ledger.write(key, state);
+  save();
+  const escalate = (reason, used) => {
+    save();
+    return {
+      status: 'escalated',
+      reason,
+      selection: state.selection,
+      evidence: state.evidence,
+      verdict: verdictOf(sample, 'human_review_required', used, residual(state)),
+    };
+  };
+
+  // Orbit's counter and the local one can only raise the count: resuming, a corrective commit or
+  // another machine never gives back a round.
+  const used = Math.max(sample.rounds.used, state.rounds.length);
+  if (used >= ROUND_LIMIT) return escalate('round_limit', used);
+  const ordinal = used + 1;
+
+  // Round 2 reviews the corrections since the last round that completed. After an interrupted
+  // round there is nothing to compare with, so the whole candidate is reviewed again.
+  const previous = state.rounds.findLast(round => Array.isArray(round.findings))?.heads;
+  const ranges = sample.subjects.map(s => ({ repo: s.repo, base: previous?.[s.repo] ?? s.base, head: s.head }));
+  if (previous && ranges.every(r => r.base === r.head)) return pending('awaiting_correction');
+
+  // The diff comes from the provider, for exactly the requested range, and never from the agent.
+  const diffs = [];
+  for (const range of ranges) {
+    let answer;
+    try {
+      answer = await github.diff(range);
+    } catch {
+      return pending('diff_unavailable');
+    }
+    if (answer?.truncated !== false) return pending('diff_truncated');
+    if (typeof answer.diff !== 'string' || answer.base !== range.base || answer.head !== range.head) {
+      return pending('diff_unverified');
+    }
+    diffs.push({ ...range, diff: answer.diff, diffHash: sha256(answer.diff) });
+  }
+
+  let reviewer;
+  try {
+    reviewer = await session.open({ account: who.account, model: sample.model });
+  } catch {
+    return escalate('session_unavailable', used);
+  }
+  if (typeof reviewer?.review !== 'function') return escalate('session_unavailable', used);
+  if (!isLabel(reviewer.id)) return pending('identity_uncertain');
+  if (reviewer.id === sample.author.session) return refused('author_is_reviewer');
+  if (reviewer.clean !== true) return refused('session_not_clean');
+
+  const context = sample.context.map(doc => ({ name: doc.name, digest: doc.digest }));
+  const contextDigest = digestOf(context);
+  const carried = ordinal > 1
+    ? residual(state).map(f => ({ ...f, repo: state.findings[f.fingerprint].repo, cause: state.findings[f.fingerprint].cause }))
+    : [];
+  const input = {
+    round: ordinal,
+    limit: ROUND_LIMIT,
+    kind: ordinal === 1 ? 'initial' : 'corrections',
+    documents: sample.context.map(doc => ({ name: doc.name, content: doc.content })),
+    previousFindings: carried,
+    diffs: diffs.map(({ repo: r, base, head, diff }) => ({ repo: r, base, head, diff })),
+  };
+  const rendered = `${prompt.template}\n<review-input>\n${JSON.stringify(input)}\n</review-input>\n`;
+  const estimate = { inputTokens: estimateTokens(rendered) };
+  // The round counts from the moment the prompt leaves: an interrupted round is not given back.
+  const round = { ordinal, heads: Object.fromEntries(ranges.map(r => [r.repo, r.head])), estimate, status: 'started' };
+  state.rounds.push(round);
+  save();
+
+  let reply;
+  try {
+    reply = await reviewer.review({ prompt: rendered });
+  } catch {
+    round.status = 'interrupted';
+    return escalate('session_unavailable', ordinal);
+  }
+  const reported = usageOf(reply?.usage);
+  round.usage = reported ?? { inputTokens: estimate.inputTokens, outputTokens: 0 };
+  round.usageSource = reported ? 'reported' : 'estimated';
+  const consumption = { round: ordinal, estimate, usage: round.usage, source: round.usageSource };
+
+  const repos = new Set(sample.subjects.map(s => s.repo));
+  const answer = reply?.findings;
+  const valid = Array.isArray(answer) && answer.length <= 200
+    && answer.every(raw => checkRawFinding(raw, 'finding').length === 0 && repos.has(raw.repo));
+
+  // Deduplicate by fingerprint (cause, block and criterion), keeping every piece of evidence.
+  const grouped = new Map();
+  for (const raw of valid ? answer : []) {
+    const fingerprint = digestOf({
+      repo: raw.repo, criterion: raw.criterion, cause: raw.cause,
+      block: raw.block && { step: raw.block.step, block: raw.block.block },
+    });
+    const entry = grouped.get(fingerprint) ?? {
+      repo: raw.repo,
+      cause: raw.cause,
+      finding: {
+        fingerprint, severity: raw.severity, criterion: raw.criterion, blocks: raw.blocks,
+        reproduction: raw.reproduction, block: raw.block,
+      },
+      evidence: {},
+    };
+    if (rank(raw.severity) < rank(entry.finding.severity)) {
+      entry.finding.severity = raw.severity;
+      entry.finding.blocks = raw.blocks;
+    }
+    entry.finding.reproduction ??= raw.reproduction;
+    entry.evidence[sha256(raw.evidence)] = raw.evidence;
+    grouped.set(fingerprint, entry);
+  }
+
+  const repeated = [];
+  for (const [fingerprint, entry] of grouped) {
+    const known = state.findings[fingerprint];
+    const fresh = Object.keys(entry.evidence).some(d => !known?.evidence[d]);
+    if (known && entry.finding.severity === 'blocker' && !fresh) repeated.push(fingerprint);
+    state.findings[fingerprint] = {
+      repo: entry.repo,
+      cause: entry.cause,
+      finding: entry.finding,
+      evidence: { ...known?.evidence, ...entry.evidence },
+      rounds: [...(known?.rounds ?? []), ordinal],
+    };
+  }
+  const findings = [...grouped.values()].map(entry => entry.finding);
+  const blocked = findings.some(f => f.severity === 'blocker');
+
+  let status = 'reviewed';
+  let reason;
+  let result;
+  if (!valid) [result, reason] = ['inconclusive', 'invalid_review'];
+  else if (repeated.length > 0) [status, result, reason] = ['escalated', 'human_review_required', 'repeated_without_new_evidence'];
+  else if (blocked && ordinal < ROUND_LIMIT) [result, reason] = ['failed', 'blocking_findings'];
+  else if (blocked) [status, result, reason] = ['escalated', 'human_review_required', 'round_limit_reached'];
+  else [result, reason] = ['passed', 'no_blocking_findings'];
+
+  const environment = digestOf({ tool: TOOL, toolVersion, model: sample.model, session: 'clean' });
+  const evidence = diffs.map(d => {
+    const own = [...grouped.values()].filter(entry => entry.repo === d.repo);
+    const outcome = !valid
+      ? { code: 77, status: 'inconclusive' }
+      : own.some(entry => entry.finding.severity === 'blocker')
+        ? { code: 1, status: 'failed' }
+        : { code: 0, status: 'passed' };
+    const findingsDigest = digestOf(own.map(entry => ({ ...entry.finding, evidence: Object.keys(entry.evidence).sort() })));
+    const inputHash = digestOf({
+      prompt: { version: prompt.version, digest: prompt.digest },
+      context: contextDigest,
+      diff: d.diffHash,
+      range: { base: d.base, head: d.head },
+      previousFindings: carried.map(f => f.fingerprint).sort(),
+      model: sample.model,
+    });
+    const document = {
+      version: 1,
+      evidenceId: ids(),
+      changeId: sample.changeId,
+      repo: d.repo,
+      base: d.base,
+      head: d.head,
+      diffHash: d.diffHash,
+      step: sample.step,
+      block: sample.block,
+      kind: 'ai',
+      processVersion: sample.processVersion,
+      input: { hash: inputHash, tool: TOOL, toolVersion, config: prompt.digest, environment },
+      runner: { origin: 'local', id: RUNNER },
+      attempt: ordinal,
+      result: outcome,
+      artifacts: [
+        { name: 'findings.json', digest: findingsDigest },
+        { name: 'context.json', digest: contextDigest },
+        { name: 'prompt.txt', digest: sha256(rendered) },
+      ],
+      provenance: {
+        issuer: 'builder',
+        statement: digestOf({
+          inputHash, findingsDigest, round: ordinal,
+          reviewer: sha256(reviewer.id), author: sha256(sample.author.session),
+        }),
+      },
+      ai: {
+        model: sample.model,
+        promptVersion: prompt.version,
+        findings: own.map(entry => entry.finding),
+        usage: round.usage,
+      },
+    };
+    assertValid(checkBuilderEvidence(document), 'builder evidence');
+    return document;
+  });
+
+  round.status = result;
+  round.findings = [...grouped.keys()];
+  round.evidence = evidence.map(e => e.evidenceId);
+  state.evidence.push(...evidence);
+  save();
+
+  const verdict = verdictOf(sample, result, ordinal, findings, valid ? 0 : 77);
+  if (status === 'escalated') {
+    return { status, reason, selection: state.selection, evidence: state.evidence, verdict, consumption };
+  }
+  return { status, reason, evidence, verdict, consumption };
+}

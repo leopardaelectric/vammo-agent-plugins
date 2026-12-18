@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "evidenceId": "0b7d4c1e-2f3a-4b5c-9d6e-7f8a9b0c1d2e",
+  "changeId": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "repo": "leopardaelectric/lumen-api",
+  "base": "dddddddddddddddddddddddddddddddddddddddd",
+  "head": "cccccccccccccccccccccccccccccccccccccccc",
+  "diffHash": "53e4328dd5e81681dd22c5077731f1e6a7cdb7d608e02418dce50d3d09291981",
+  "step": "test",
+  "block": "jest",
+  "kind": "deterministic",
+  "processVersion": "orbit-process@2026.12.1",
+  "input": {
+    "hash": "d6cc526e0101748f1b72e710acff45385e8d8539b18ad08f59871520962c1782",
+    "tool": "jest",
+    "toolVersion": "30.5.2",
+    "config": "1200fe8fdd40fa207c30ba789b23ed6b2ad155b7df18eb922eca6accaf4f3c8d",
+    "environment": "5cf8b6c9e06b948a1a174768259b4f6583d473543dee603dd2a2ac658e0f0d91"
+  },
+  "runner": {
+    "origin": "prepush",
+    "id": "prepush:lumen-api"
+  },
+  "attempt": 1,
+  "result": {
+    "code": 0,
+    "status": "passed"
+  },
+  "artifacts": [
+    {
+      "name": "junit.xml",
+      "digest": "018bb207e5cea3036e36872e61a3a9d432d23b4a199661e7494f0f0607e57951"
+    },
+    {
+      "name": "coverage-summary.json",
+      "digest": "c3a3091b9d32267d0b3175ee14f70a1e0b3d7292d0a0fa45020ced5fb764d620"
+    }
+  ],
+  "provenance": {
+    "issuer": "builder",
+    "statement": "e1aa2cf814e0be33015a6c41e26365bc3021bd08d16330a2f03aef784cf10d75"
+  },
+  "ai": null
+}

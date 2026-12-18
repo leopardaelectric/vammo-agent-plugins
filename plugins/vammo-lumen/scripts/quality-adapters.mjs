@@ -1,0 +1,102 @@
+// Real ports for reviewSample: the diff from GitHub through the developer's gh login, the account
+// from the same login, and a clean Claude Code session of the developer's own account. Each one
+// takes the process runner as a parameter, so the tests run them against doubles: no network,
+// no GitHub and no model.
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { repo as repoCheck, sha as shaCheck } from './quality-contract.mjs';
+
+const MAX_OUTPUT = 64 * 1024 * 1024;
+
+export const run = (command, args, options = {}) =>
+  spawnSync(command, args, {
+    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'ignore'],
+    killSignal: 'SIGKILL',
+    maxBuffer: MAX_OUTPUT,
+    ...options,
+  });
+
+const ok = result => !result.error && result.status === 0 && typeof result.stdout === 'string';
+
+/** The diff of exactly base...head, as GitHub serves it. A diff too large to serve is an error. */
+export function githubDiff({ exec = run } = {}) {
+  return {
+    async diff({ repo, base, head }) {
+      if (repoCheck(repo, 'repo').length + shaCheck(base, 'base').length + shaCheck(head, 'head').length > 0) {
+        throw new Error('Invalid diff range.');
+      }
+      const result = exec(
+        'gh',
+        ['api', '-H', 'Accept: application/vnd.github.diff', `repos/${repo}/compare/${base}...${head}`],
+        { timeout: 60_000 }
+      );
+      if (!ok(result)) throw new Error('GitHub did not return the diff.');
+      return { repo, base, head, diff: result.stdout, truncated: false };
+    },
+  };
+}
+
+/** The GitHub login of the developer running the session. Anything unexpected is uncertain. */
+export function githubIdentity({ exec = run } = {}) {
+  return {
+    async whoami() {
+      const result = exec('gh', ['api', 'user', '--jq', '.login'], { timeout: 20_000 });
+      const account = ok(result) ? result.stdout.trim() : '';
+      return /^[A-Za-z0-9-]{1,39}$/.test(account) ? { account, verified: true } : { account: null, verified: false };
+    },
+  };
+}
+
+/**
+ * A clean session: a new Claude Code process of the developer's account, with a new session id,
+ * no session saved to resume, no built-in tools, no MCP servers, and an empty working directory,
+ * so it inherits neither the author's conversation nor the checkout.
+ */
+export function claudeSession({ exec = run, workdir = () => mkdtempSync(join(tmpdir(), 'vammo-review-')) } = {}) {
+  return {
+    async open({ model }) {
+      if (!ok(exec('claude', ['--version'], { timeout: 20_000 }))) throw new Error('Claude Code is not available.');
+      const id = randomUUID();
+      return {
+        id,
+        clean: true,
+        async review({ prompt }) {
+          const cwd = workdir();
+          try {
+            const result = exec(
+              'claude',
+              ['-p', '--output-format', 'json', '--no-session-persistence', '--session-id', id,
+                '--model', model, '--tools', '', '--strict-mcp-config'],
+              { cwd, input: prompt, timeout: 900_000 }
+            );
+            if (!ok(result)) throw new Error('The review session failed.');
+            const reply = JSON.parse(result.stdout);
+            if (reply.is_error || reply.session_id !== id) throw new Error('The review session answered for another session.');
+            let findings = null;
+            try {
+              findings = JSON.parse(reply.result).findings;
+            } catch {
+              // An answer that is not the expected JSON makes the round inconclusive.
+            }
+            const u = reply.usage ?? {};
+            const input = [u.input_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens]
+              .filter(Number.isInteger)
+              .reduce((a, b) => a + b, 0);
+            return {
+              findings,
+              usage: Number.isInteger(u.input_tokens) && Number.isInteger(u.output_tokens)
+                ? { inputTokens: input, outputTokens: u.output_tokens }
+                : null,
+            };
+          } finally {
+            rmSync(cwd, { recursive: true, force: true });
+          }
+        },
+      };
+    },
+  };
+}

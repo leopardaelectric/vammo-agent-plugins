@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "evidenceId": "1c8e5d2f-3a4b-4c6d-8e7f-8a9b0c1d2e3f",
+  "changeId": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "repo": "leopardaelectric/lumen-api",
+  "base": "dddddddddddddddddddddddddddddddddddddddd",
+  "head": "cccccccccccccccccccccccccccccccccccccccc",
+  "diffHash": "53e4328dd5e81681dd22c5077731f1e6a7cdb7d608e02418dce50d3d09291981",
+  "step": "review",
+  "block": "final-review",
+  "kind": "ai",
+  "processVersion": "orbit-process@2026.12.1",
+  "input": {
+    "hash": "9307364af6b7f4a9c7536a325184dd25cf64f51e4b7aa37b0121c1f4912a13ff",
+    "tool": "vammo-lumen",
+    "toolVersion": "0.9.0",
+    "config": "7da83cfce436dde2f60ea7e4c1f305ae5d0093d6985062c3141a0a3f7ec48d15",
+    "environment": "5cf8b6c9e06b948a1a174768259b4f6583d473543dee603dd2a2ac658e0f0d91"
+  },
+  "runner": {
+    "origin": "local",
+    "id": "session:developer"
+  },
+  "attempt": 1,
+  "result": {
+    "code": 0,
+    "status": "passed"
+  },
+  "artifacts": [
+    {
+      "name": "findings.json",
+      "digest": "8aa3c4ce3ccdfe89f32935d164b3fb04ea01afa7a71f17c5be4f777cb7968cbc"
+    }
+  ],
+  "provenance": {
+    "issuer": "builder",
+    "statement": "0c9ce88069a07ae830fb50827b7a4a7a78b3f1f8ca1ada20169c0c00089fecf7"
+  },
+  "ai": {
+    "model": "claude-opus-5-5",
+    "promptVersion": "quality-review@3",
+    "findings": [
+      {
+        "fingerprint": "b6d9e3ea74c0b0f61e13694edebf332b89a4afbf2f39b2cf22f87682bd9500fd",
+        "severity": "minor",
+        "criterion": "AC12",
+        "blocks": "ci",
+        "reproduction": null,
+        "block": null
+      }
+    ],
+    "usage": {
+      "inputTokens": 48000,
+      "outputTokens": 2100
+    }
+  }
+}

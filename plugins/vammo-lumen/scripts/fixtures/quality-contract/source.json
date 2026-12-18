@@ -1,0 +1,11 @@
+{
+  "source": "leopardaelectric/lumen-orbit src/quality/contract/examples (SUB-4 row 1 v1b, uncommitted on base 800282a)",
+  "sha256": {
+    "builder-evidence.ai.json": "df74f68dca4071a8e8798ddb1d5b3747e0f6adb165f84178229c904d734ddc4e",
+    "builder-evidence.deterministic.json": "e9db4f4338ce2f0b367b4a0232ffa329e59ef757a68d3fe909fc05ca9c6896a6",
+    "verdict.experimental.json": "37f63cf18e69f1d663e65f562ce89ffb832d9d603ad97cd1b5e8d5c36e3f6c3e",
+    "verdict.failed.json": "5fce3d84b14237e894523e9675cd6c14bf4916ce925551db7d4feb6479efab34",
+    "verdict.human-review.json": "da2b5c70e71596e4c24ded8ea1040dd1441f4b43d9c4f11c32fa72ccc82cfb73",
+    "verdict.passed.json": "624361e63f175c186ad5eab49b03071eed2096efa3a865c347a6e24526b01efd"
+  }
+}
