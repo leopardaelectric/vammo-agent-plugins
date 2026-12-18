@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -37,11 +37,16 @@ const REQUIRED = [
   'session-lost-mid-round-counts',
   'second-round-reviews-corrections',
   'second-round-needs-a-correction',
+  'second-round-after-inconclusive-reviews-everything',
+  'retry-after-inconclusive-is-not-stuck',
   'third-attempt-refused',
   'third-attempt-refused-after-corrective-commit',
   'third-attempt-refused-after-resume',
   'third-attempt-refused-from-orbit-counter',
+  'concurrent-reviews-open-one-round',
+  'stale-lock-of-dead-process-is-taken-over',
   'adapters-use-provider-and-clean-session',
+  'session-without-isolation-refused',
   'no-model-in-tests',
 ];
 const seen = new Set();
@@ -133,6 +138,14 @@ function assertContract(outcome) {
   for (const evidence of outcome.evidence ?? []) assert.deepEqual(checkBuilderEvidence(evidence), []);
   if (outcome.verdict) assert.deepEqual(checkVerdict(outcome.verdict), []);
 }
+
+/** The options of `claude --help` the adapter needs, as the CLI prints them. */
+const HELP = [
+  '  --disable-slash-commands              Disable all skills and commands',
+  '  --no-session-persistence              Don\'t save sessions to disk',
+  '  --safe-mode                           Start with all customizations disabled',
+  '  --strict-mcp-config                   Only use MCP servers from --mcp-config,',
+].join('\n');
 
 const reviewInput = prompt => JSON.parse(prompt.split('<review-input>\n')[1].split('\n</review-input>')[0]);
 
@@ -453,6 +466,45 @@ scenario('second-round-needs-a-correction', async () => {
   assert.equal(ports.ledger.read(`${CHANGE}:final-review`).rounds.length, 1);
 });
 
+scenario('second-round-after-inconclusive-reviews-everything', async () => {
+  // Round 1 is unreadable: it consumed a round but proves nothing about the range it was given.
+  const { ports, calls } = doubles({ replies: [reply(null), reply([finding()]), reply([])] });
+  const first = await reviewSample(makeSample(), ports);
+  assert.equal(first.verdict.result, 'inconclusive');
+  // A new commit arrives. Round 2 must review the whole candidate, not only the new commits.
+  const second = await reviewSample(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } }), ports);
+  assert.deepEqual(calls.diff.slice(2), [
+    { repo: A.repo, base: A.base, head: corrected.head },
+    { repo: B.repo, base: B.base, head: B.head },
+  ]);
+  const input = reviewInput(calls.prompts[1]);
+  assert.equal(input.kind, 'initial');
+  assert.deepEqual(input.previousFindings, []);
+  assert.ok(second.evidence.every(e => e.base === makeSample().subjects.find(s => s.repo === e.repo).base));
+  // A blocker in the last round goes to a person, and the open findings are those of round 2,
+  // not the empty list of the inconclusive round.
+  assert.equal(second.reason, 'round_limit_reached');
+  assert.deepEqual(second.verdict.findings.map(f => f.criterion), ['AC14']);
+  const third = await reviewSample(makeSample({ subjects: [{ ...corrected, head: '1'.repeat(40) }, B], rounds: { used: 2, limit: 2 } }), ports);
+  assert.equal(third.reason, 'round_limit');
+  assert.deepEqual(third.verdict.findings.map(f => f.criterion), ['AC14']);
+  assertContract(second);
+  assertContract(third);
+});
+
+scenario('retry-after-inconclusive-is-not-stuck', async () => {
+  const { ports, calls } = doubles({ replies: [reply(null), reply([])] });
+  await reviewSample(makeSample(), ports);
+  // Same head, no new commit: before the fix this stayed `awaiting_correction` forever.
+  const retry = await reviewSample(makeSample({ rounds: { used: 1, limit: 2 } }), ports);
+  assert.equal(retry.status, 'reviewed');
+  assert.deepEqual(calls.diff.slice(2), [
+    { repo: A.repo, base: A.base, head: A.head },
+    { repo: B.repo, base: B.base, head: B.head },
+  ]);
+  assert.equal(retry.verdict.rounds.used, 2);
+});
+
 async function twoRounds(ports) {
   await reviewSample(makeSample(), ports);
   return reviewSample(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } }), ports);
@@ -505,6 +557,49 @@ scenario('third-attempt-refused-from-orbit-counter', async () => {
   assert.equal(over.reason, 'invalid_sample');
 });
 
+scenario('concurrent-reviews-open-one-round', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quality-ledger-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  let reviews = 0;
+  const slow = () => ({
+    id: `reviewer-${reviews + 1}`,
+    clean: true,
+    async review() {
+      reviews += 1;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return reply([finding({ evidence: `Seen in review ${reviews}.` })]);
+    },
+  });
+  // Two terminals of the same developer: two ledger instances over the same files, at once.
+  const one = doubles({ ledger: fileLedger(directory), open: slow });
+  const two = doubles({ ledger: fileLedger(directory), open: slow });
+  const outcomes = await Promise.all([reviewSample(makeSample(), one.ports), reviewSample(makeSample(), two.ports)]);
+  assert.deepEqual(outcomes.map(o => o.status).sort(), ['pending', 'reviewed']);
+  assert.equal(outcomes.find(o => o.status === 'pending').reason, 'review_in_progress');
+  assert.equal(reviews, 1);
+  assert.equal(fileLedger(directory).read(`${CHANGE}:final-review`).rounds.length, 1);
+  // The lock is released: the next round runs, and it is round 2.
+  const next = await reviewSample(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } }), one.ports);
+  assert.equal(next.verdict.rounds.used, 2);
+});
+
+scenario('stale-lock-of-dead-process-is-taken-over', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quality-ledger-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const ledger = fileLedger(directory);
+  const release = ledger.lock('k');
+  assert.equal(ledger.lock('k'), null);
+  release();
+  // A crashed process left its lock behind: a process id that does not exist.
+  const lockFile = join(directory, `${sha256('k')}.json.lock`);
+  writeFileSync(lockFile, '2147483646:crashed');
+  const taken = ledger.lock('k');
+  assert.equal(typeof taken, 'function');
+  assert.notEqual(readFileSync(lockFile, 'utf8'), '2147483646:crashed');
+  taken();
+  assert.throws(() => readFileSync(lockFile));
+});
+
 // ------------------------------------------------------------------ adapters and models
 
 scenario('adapters-use-provider-and-clean-session', async () => {
@@ -515,6 +610,7 @@ scenario('adapters-use-provider-and-clean-session', async () => {
     if (command === 'gh' && args[1] === 'user') return { status: 0, stdout: 'dev-one\n' };
     if (command === 'gh') return { status: 0, stdout: 'diff --git a/x b/x\n' };
     if (args[0] === '--version') return { status: 0, stdout: '2.1.0\n' };
+    if (args[0] === '--help') return { status: 0, stdout: HELP };
     id.value = args[args.indexOf('--session-id') + 1];
     return {
       status: 0,
@@ -543,7 +639,9 @@ scenario('adapters-use-provider-and-clean-session', async () => {
   assert.deepEqual(await session.review({ prompt: 'p' }), { findings: [], usage: { inputTokens: 15, outputTokens: 3 } });
   const call = commands.at(-1);
   assert.equal(id.value, session.id);
-  for (const flag of ['-p', '--no-session-persistence', '--strict-mcp-config']) assert.ok(call.args.includes(flag), flag);
+  for (const flag of ['-p', '--safe-mode', '--disable-slash-commands', '--no-session-persistence', '--strict-mcp-config'])
+    assert.ok(call.args.includes(flag), flag);
+  assert.ok(!call.args.includes('--bare'), 'an OAuth login must keep working');
   assert.equal(call.args[call.args.indexOf('--tools') + 1], '');
   assert.ok(!call.args.includes('--resume') && !call.args.includes('--continue'));
   assert.equal(call.options.cwd, workdirs[0]);
@@ -556,6 +654,26 @@ scenario('adapters-use-provider-and-clean-session', async () => {
   const stray = await claudeSession({ exec: other }).open({ model: 'claude-opus-5-5' });
   await assert.rejects(stray.review({ prompt: 'p' }));
   assert.deepEqual(await githubIdentity({ exec: () => ({ status: 1, stdout: '' }) }).whoami(), { account: null, verified: false });
+});
+
+scenario('session-without-isolation-refused', async () => {
+  // A Claude Code without --safe-mode would load the developer's CLAUDE.md, memory and hooks.
+  const old = HELP.replace('--safe-mode', '--safe');
+  const ran = [];
+  const exec = (command, args) => {
+    ran.push(args);
+    if (args[0] === '--version') return { status: 0, stdout: '2.0.0\n' };
+    if (args[0] === '--help') return { status: 0, stdout: old };
+    return assert.fail('no review may start');
+  };
+  const session = await claudeSession({ exec }).open({ model: 'claude-opus-5-5' });
+  assert.equal(session.clean, false);
+  await assert.rejects(session.review({ prompt: 'p' }));
+  const { ports, calls } = doubles({ open: request => claudeSession({ exec }).open(request) });
+  const outcome = await reviewSample(makeSample(), ports);
+  assert.deepEqual(outcome, { status: 'refused', reason: 'session_not_clean' });
+  assert.equal(calls.prompts.length, 0);
+  assert.ok(ran.every(args => !args.includes('-p')));
 });
 
 scenario('no-model-in-tests', () => {

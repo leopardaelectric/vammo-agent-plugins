@@ -1,5 +1,5 @@
 {
-  "source": "leopardaelectric/lumen-orbit src/quality/contract/examples (SUB-4 row 1 v1b, uncommitted on base 800282a)",
+  "source": "leopardaelectric/lumen-orbit src/quality/contract/examples (contract v1, not yet committed on base 800282a)",
   "sha256": {
     "builder-evidence.ai.json": "df74f68dca4071a8e8798ddb1d5b3747e0f6adb165f84178229c904d734ddc4e",
     "builder-evidence.deterministic.json": "e9db4f4338ce2f0b367b4a0232ffa329e59ef757a68d3fe909fc05ca9c6896a6",

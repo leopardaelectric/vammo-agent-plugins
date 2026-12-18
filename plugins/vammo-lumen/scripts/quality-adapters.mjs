@@ -52,25 +52,46 @@ export function githubIdentity({ exec = run } = {}) {
 }
 
 /**
+ * The flags that isolate the review. `--safe-mode` turns off every customization of the
+ * developer: CLAUDE.md and auto-memory, skills, installed plugins and their hooks (vammo-lumen's
+ * own included), MCP servers, custom commands and agents and output styles, while keeping the
+ * developer's own login. `--bare` would do the same but cannot use an OAuth login. Admin-managed
+ * policy and the hooks of organization-managed plugins still apply: they are the company's, not
+ * the author's.
+ */
+export const ISOLATION = [
+  '--safe-mode',
+  '--disable-slash-commands',
+  '--no-session-persistence',
+  '--strict-mcp-config',
+];
+
+/**
  * A clean session: a new Claude Code process of the developer's account, with a new session id,
- * no session saved to resume, no built-in tools, no MCP servers, and an empty working directory,
- * so it inherits neither the author's conversation nor the checkout.
+ * no session saved to resume, none of the developer's customizations (see ISOLATION), no built-in
+ * tools, no MCP servers, and an empty working directory, so it inherits neither the author's
+ * conversation, memory or hooks nor the checkout. A Claude Code that does not offer every
+ * isolation flag gives a session that is not clean, and the cycle refuses it.
  */
 export function claudeSession({ exec = run, workdir = () => mkdtempSync(join(tmpdir(), 'vammo-review-')) } = {}) {
   return {
     async open({ model }) {
       if (!ok(exec('claude', ['--version'], { timeout: 20_000 }))) throw new Error('Claude Code is not available.');
+      const help = exec('claude', ['--help'], { timeout: 20_000 });
+      const offered = ok(help) ? help.stdout : '';
+      const clean = ISOLATION.every(flag => new RegExp(`(^|\\s)${flag}(\\s|$)`, 'm').test(offered));
       const id = randomUUID();
       return {
         id,
-        clean: true,
+        clean,
         async review({ prompt }) {
+          if (!clean) throw new Error('This Claude Code cannot open an isolated session.');
           const cwd = workdir();
           try {
             const result = exec(
               'claude',
-              ['-p', '--output-format', 'json', '--no-session-persistence', '--session-id', id,
-                '--model', model, '--tools', '', '--strict-mcp-config'],
+              ['-p', '--output-format', 'json', ...ISOLATION, '--session-id', id,
+                '--model', model, '--tools', ''],
               { cwd, input: prompt, timeout: 900_000 }
             );
             if (!ok(result)) throw new Error('The review session failed.');

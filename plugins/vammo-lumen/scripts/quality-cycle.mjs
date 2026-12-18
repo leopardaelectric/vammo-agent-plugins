@@ -1,10 +1,10 @@
-// Clean-session AI review for Quality (SUB-4 4.3). Orbit selects a Change for AI review and hands
+// Clean-session AI review for the Quality cycle. Orbit selects a Change for AI review and hands
 // the plugin a sample; the plugin fetches the diff from GitHub, runs the review in a clean session
 // of the developer's own account (never in CI) and returns builder evidence that validates against
 // the Quality contract v1, plus a verdict proposal that Orbit recomputes. Every outside system is a
 // port (identity, github, session, ledger), so the tests use doubles and never call a model.
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -108,18 +108,78 @@ const usageOf = value =>
 const isLabel = value => label(value, 'value').length === 0;
 const rank = severity => SEVERITIES.indexOf(severity);
 
+/**
+ * A ledger keeps the rounds, findings and evidence of each Change and scope. `lock(key)` returns a
+ * release function, or null while another review of the same key is running: a round is read,
+ * counted and recorded under that lock, so two reviews at once cannot both open round 1.
+ *
+ * The ledger is local to one machine and a person can delete it. It can only add rounds to the
+ * count; Orbit's `rounds.used` is the authority of the budget, and Orbit must enforce it.
+ */
 export function memoryLedger() {
   const states = new Map();
+  const held = new Set();
   return {
     read: key => (states.has(key) ? structuredClone(states.get(key)) : null),
     write: (key, state) => states.set(key, structuredClone(state)),
+    lock(key) {
+      if (held.has(key)) return null;
+      held.add(key);
+      return () => held.delete(key);
+    },
   };
 }
+
+const alive = pid => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+};
 
 /** The local record of rounds, findings and evidence, kept across sessions and restarts. */
 export function fileLedger(directory = join(homedir(), '.local', 'state', 'vammo-lumen', 'quality')) {
   const path = key => join(directory, `${sha256(key)}.json`);
   return {
+    /**
+     * An exclusive lock file per key, created with O_EXCL. A lock whose process is gone (a crash
+     * or a killed terminal) is removed once; a live one, of this or another process, means busy.
+     */
+    lock(key) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const file = `${path(key)}.lock`;
+      const token = `${process.pid}:${randomUUID()}`;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          writeFileSync(file, token, { flag: 'wx', mode: 0o600 });
+          return () => {
+            try {
+              if (readFileSync(file, 'utf8') === token) unlinkSync(file);
+            } catch {
+              // Already gone: nothing to release.
+            }
+          };
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+        let owner;
+        try {
+          owner = Number.parseInt(readFileSync(file, 'utf8').split(':')[0], 10);
+        } catch (error) {
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        if (Number.isInteger(owner) && owner > 0 && alive(owner)) return null;
+        try {
+          unlinkSync(file);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      }
+      return null;
+    },
     read(key) {
       try {
         return JSON.parse(readFileSync(path(key), 'utf8'));
@@ -157,9 +217,16 @@ function verdictOf(sample, result, used, findings, code = 0) {
   return verdict;
 }
 
-/** The findings of the last recorded round: what is still open when a person takes over. */
+/**
+ * A round that can serve as the base of the next one: it completed and its answer was readable.
+ * An interrupted round has no findings and an inconclusive one has an empty list that means
+ * "unknown", not "nothing found": neither proves that its range was reviewed.
+ */
+const comparable = round => Array.isArray(round.findings) && round.status !== 'inconclusive';
+
+/** The findings of the last comparable round: what is still open when a person takes over. */
 function residual(state) {
-  const last = state.rounds.findLast(round => Array.isArray(round.findings));
+  const last = state.rounds.findLast(comparable);
   return (last?.findings ?? []).map(fingerprint => state.findings[fingerprint].finding);
 }
 
@@ -171,6 +238,23 @@ function residual(state) {
  * - `escalated`: a person must review (`human_review_required`), with the selection and evidence kept.
  */
 export async function reviewSample(sample, ports) {
+  if (checkSample(sample, 'sample').length > 0) return reviewLocked(sample, ports);
+  let release;
+  try {
+    release = ports.ledger.lock(`${sample.changeId}:${sample.scope}`);
+  } catch {
+    return { status: 'pending', reason: 'ledger_unreadable' };
+  }
+  // Another review of the same Change and scope is running: nothing is consumed here.
+  if (!release) return { status: 'pending', reason: 'review_in_progress' };
+  try {
+    return await reviewLocked(sample, ports);
+  } finally {
+    release();
+  }
+}
+
+async function reviewLocked(sample, ports) {
   const { identity, github, session, ledger, ids = randomUUID, prompt: readPrompt = loadPrompt } = ports;
   const refused = (reason, extra = {}) => ({ status: 'refused', reason, ...extra });
   const pending = reason => ({ status: 'pending', reason });
@@ -224,9 +308,9 @@ export async function reviewSample(sample, ports) {
   if (used >= ROUND_LIMIT) return escalate('round_limit', used);
   const ordinal = used + 1;
 
-  // Round 2 reviews the corrections since the last round that completed. After an interrupted
-  // round there is nothing to compare with, so the whole candidate is reviewed again.
-  const previous = state.rounds.findLast(round => Array.isArray(round.findings))?.heads;
+  // Round 2 reviews the corrections since the last comparable round. After an interrupted or an
+  // inconclusive round there is nothing to compare with, so the whole candidate is reviewed again.
+  const previous = state.rounds.findLast(comparable)?.heads;
   const ranges = sample.subjects.map(s => ({ repo: s.repo, base: previous?.[s.repo] ?? s.base, head: s.head }));
   if (previous && ranges.every(r => r.base === r.head)) return pending('awaiting_correction');
 
@@ -259,13 +343,13 @@ export async function reviewSample(sample, ports) {
 
   const context = sample.context.map(doc => ({ name: doc.name, digest: doc.digest }));
   const contextDigest = digestOf(context);
-  const carried = ordinal > 1
+  const carried = previous
     ? residual(state).map(f => ({ ...f, repo: state.findings[f.fingerprint].repo, cause: state.findings[f.fingerprint].cause }))
     : [];
   const input = {
     round: ordinal,
     limit: ROUND_LIMIT,
-    kind: ordinal === 1 ? 'initial' : 'corrections',
+    kind: previous ? 'corrections' : 'initial',
     documents: sample.context.map(doc => ({ name: doc.name, content: doc.content })),
     previousFindings: carried,
     diffs: diffs.map(({ repo: r, base, head, diff }) => ({ repo: r, base, head, diff })),
