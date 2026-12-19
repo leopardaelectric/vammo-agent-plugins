@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "changeId": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "generation": 8,
+  "subjects": [
+    {
+      "repo": "leopardaelectric/lumen-api",
+      "base": "dddddddddddddddddddddddddddddddddddddddd",
+      "head": "cccccccccccccccccccccccccccccccccccccccc",
+      "pr": 9
+    },
+    {
+      "repo": "leopardaelectric/lumen-orbit",
+      "base": "ffffffffffffffffffffffffffffffffffffffff",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pr": 41
+    }
+  ],
+  "result": "passed",
+  "advance": "approval",
+  "code": 0,
+  "rounds": {
+    "used": 1,
+    "limit": 2
+  },
+  "findings": [
+    {
+      "fingerprint": "b6d9e3ea74c0b0f61e13694edebf332b89a4afbf2f39b2cf22f87682bd9500fd",
+      "severity": "minor",
+      "criterion": "AC12",
+      "blocks": "ci",
+      "reproduction": null,
+      "block": null
+    }
+  ]
+}

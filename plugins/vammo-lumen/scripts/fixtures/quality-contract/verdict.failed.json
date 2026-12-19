@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "changeId": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "generation": 7,
+  "subjects": [
+    {
+      "repo": "leopardaelectric/lumen-api",
+      "base": "dddddddddddddddddddddddddddddddddddddddd",
+      "head": "cccccccccccccccccccccccccccccccccccccccc",
+      "pr": 9
+    },
+    {
+      "repo": "leopardaelectric/lumen-orbit",
+      "base": "ffffffffffffffffffffffffffffffffffffffff",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "pr": 41
+    }
+  ],
+  "result": "failed",
+  "advance": "build",
+  "code": 0,
+  "rounds": {
+    "used": 1,
+    "limit": 2
+  },
+  "findings": [
+    {
+      "fingerprint": "a4ec6d4e80ab04e25e33d2852d087cb5964f36e2d74c36da91d525518f083bb1",
+      "severity": "blocker",
+      "criterion": "AC13",
+      "blocks": "certification",
+      "reproduction": "e5f8510eb2e70eab73a8df1e6a14b552d047d6c75b4ec26eb31318855b8b017e",
+      "block": {
+        "repo": "leopardaelectric/lumen-api",
+        "step": "test",
+        "block": "jest",
+        "inputHash": "d6cc526e0101748f1b72e710acff45385e8d8539b18ad08f59871520962c1782"
+      }
+    }
+  ]
+}
