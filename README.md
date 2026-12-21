@@ -193,7 +193,7 @@ The notes on `CODEX_HOME` and the credential store in the work tracker section a
 ### Orbit CLI and hooks
 
 Each managed plugin release records one exact Orbit CLI tag in
-`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.4.0 pins
+`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.5.0 pins
 `orbit-v0.1.0`. On macOS and Linux (amd64
 and arm64), the first trusted startup installs the pinned CLI if needed.
 A later plugin release with a changed pin prepares the new version on startup.

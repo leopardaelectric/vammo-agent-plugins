@@ -1,7 +1,7 @@
 {
   "name": "vammo-lumen",
   "displayName": "Lumen",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Connects Claude Code and Codex to Lumen and lumen-orbit (the guided development lifecycle) with one Lumen account, plus the spec skill, which takes an incident or a need to \"ready to build\". Includes Claude Code hooks for Orbit task and edit context.",
   "author": {
     "name": "Vammo"
