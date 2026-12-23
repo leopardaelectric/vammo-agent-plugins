@@ -148,3 +148,21 @@ const versioned = (document, shape) => value => {
 };
 export const checkBuilderEvidence = versioned('builder evidence', builderEvidenceShape);
 export const checkVerdict = versioned('verdict', verdictShape);
+
+/** lumen-orbit's `reviewDelivery`, sent unsigned; stricter in one point: evidence only with `reviewed`. */
+const reviewDeliveryShape = object(
+  {
+    version: literal(CONTRACT_VERSION),
+    issuer: literal('plugin'),
+    changeId: uuid,
+    generation: positive,
+    round: int(1, ROUND_LIMIT),
+    sampleHash: digest,
+    author: object({ account: label }),
+    outcome: oneOf(['reviewed', 'unavailable']),
+    reason: label,
+    evidence: array(value => checkBuilderEvidence(value), { max: 20 }),
+  },
+  [d => (d.outcome === 'unavailable') === (d.evidence.length === 0), 'Evidence only from a reviewed round']
+);
+export const checkReviewDelivery = versioned('review delivery', reviewDeliveryShape);
