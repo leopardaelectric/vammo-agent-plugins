@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { claudeSession, githubDiff, githubIdentity } from './quality-adapters.mjs';
-import { ROUND_LIMIT, checkBuilderEvidence, checkVerdict } from './quality-contract.mjs';
-import { estimateTokens, fileLedger, loadPrompt, memoryLedger, reviewSample, sha256 } from './quality-cycle.mjs';
+import { ROUND_LIMIT, checkBuilderEvidence, checkReviewDelivery, checkVerdict } from './quality-contract.mjs';
+import { estimateTokens, fileLedger, loadPrompt, memoryLedger, reviewRound, reviewSample, sha256 } from './quality-cycle.mjs';
+import { MAX_ANSWER_BYTES, isEntry, main } from './quality-review.mjs';
 
 const scripts = fileURLToPath(new URL('.', import.meta.url));
 const fixtures = join(scripts, 'fixtures', 'quality-contract');
@@ -48,6 +50,19 @@ const REQUIRED = [
   'adapters-use-provider-and-clean-session',
   'session-without-isolation-refused',
   'no-model-in-tests',
+  'delivery-reviewed-validates',
+  'delivery-unavailable-without-evidence',
+  'delivery-nothing-on-refused-or-pending',
+  'delivery-resends-the-round-orbit-missed',
+  'delivery-unavailable-round-resent',
+  'delivery-not-ready-answer',
+  'delivery-evidence-answers-the-sample',
+  'delivery-round-two-names-the-selected-subject',
+  'round-two-reviews-everything-when-the-base-moves',
+  'delivery-only-this-call-evidence',
+  'review-cli-reads-the-answer-on-stdin',
+  'review-cli-decodes-a-character-split-across-chunks',
+  'review-cli-runs-through-a-symlink',
 ];
 const seen = new Set();
 function scenario(id, fn) {
@@ -687,6 +702,184 @@ scenario('no-model-in-tests', () => {
   const suite = readFileSync(fileURLToPath(import.meta.url), 'utf8');
   for (const adapter of ['claudeSession', 'githubDiff', 'githubIdentity'])
     assert.ok(!suite.includes(`${adapter}()`) && !suite.includes(`${adapter}({})`), adapter);
+});
+
+// ------------------------------------------------------------------ delivery to Orbit
+
+const SAMPLE_HASH = 'b'.repeat(64);
+const ready = (sample = makeSample()) => ({ status: 'ready', sample, sampleHash: SAMPLE_HASH });
+
+scenario('delivery-reviewed-validates', async () => {
+  const { ports } = doubles({ replies: [reply([finding()])] });
+  const out = await reviewRound(ready(), ports);
+  assert.equal(out.send, true);
+  assert.equal(out.status, 'reviewed');
+  const { delivery } = out;
+  assert.deepEqual(checkReviewDelivery(delivery), []);
+  assert.equal(delivery.issuer, 'plugin');
+  assert.equal(delivery.outcome, 'reviewed');
+  assert.equal(delivery.round, 1);
+  assert.equal(delivery.sampleHash, SAMPLE_HASH);
+  assert.deepEqual(delivery.author, { account: 'dev-one' });
+  assert.ok(delivery.evidence.length > 0);
+  assert.ok(delivery.evidence.every(e => e.attempt === 1));
+  // Evidence goes only with a reviewed round, and a reviewed round always carries it.
+  assert.notDeepEqual(checkReviewDelivery({ ...delivery, outcome: 'unavailable' }), []);
+  assert.notDeepEqual(checkReviewDelivery({ ...delivery, evidence: [] }), []);
+  assert.notDeepEqual(checkReviewDelivery({ ...delivery, issuer: 'orbit' }), []);
+});
+
+scenario('delivery-unavailable-without-evidence', async () => {
+  const { ports } = doubles({ replies: [reply([finding()])] });
+  await reviewRound(ready(), ports);
+  ports.session.open = async () => { throw new Error('signed out'); };
+  const out = await reviewRound(ready(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } })), ports);
+  assert.equal(out.send, true);
+  assert.deepEqual(checkReviewDelivery(out.delivery), []);
+  assert.equal(out.delivery.outcome, 'unavailable');
+  assert.equal(out.delivery.reason, 'session_unavailable');
+  assert.equal(out.delivery.round, 2);
+  assert.deepEqual(out.delivery.evidence, []);
+});
+
+scenario('delivery-nothing-on-refused-or-pending', async () => {
+  const wrong = doubles({ whoami: { account: 'someone-else', verified: true } });
+  assert.deepEqual(await reviewRound(ready(), wrong.ports), { send: false, reason: 'wrong_account', status: 'refused', result: null });
+  const busy = doubles();
+  const release = busy.ports.ledger.lock(`${CHANGE}:final-review`);
+  const out = await reviewRound(ready(), busy.ports);
+  release();
+  assert.deepEqual(out, { send: false, reason: 'review_in_progress', status: 'pending', result: null });
+  const spent = doubles();
+  const limit = await reviewRound(ready(makeSample({ rounds: { used: 2, limit: 2 } })), spent.ports);
+  assert.equal(limit.send, false);
+  assert.equal(limit.reason, 'round_limit');
+  assert.equal(spent.calls.open, 0);
+});
+
+scenario('delivery-resends-the-round-orbit-missed', async () => {
+  const { ports, calls } = doubles({ replies: [reply([finding()]), reply([finding({ evidence: 'Still missing.' })])] });
+  const first = await reviewRound(ready(), ports);
+  assert.equal(first.delivery.round, 1);
+  // The record failed: Orbit still counts no round. The ledger's round 1 goes again, nothing is spent.
+  const again = await reviewRound(ready(), ports);
+  assert.deepEqual([calls.open, calls.prompts.length], [1, 1]);
+  assert.equal(again.send, true);
+  assert.deepEqual(again.delivery, first.delivery);
+  // A corrective commit since: round 1's evidence no longer names the sample, so Orbit's round 1 is unavailable.
+  const moved = await reviewRound(ready(makeSample({ subjects: [corrected, B] })), ports);
+  assert.deepEqual([calls.open, moved.delivery.round, moved.delivery.outcome, moved.delivery.reason], [1, 1, 'unavailable', 'round_not_resendable']);
+  // Round 2 ran but its record failed: it goes again even though the local count is at the limit.
+  const second = await reviewRound(ready(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } })), ports);
+  assert.equal(second.delivery.round, 2);
+  const resent = await reviewRound(ready(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } })), ports);
+  assert.deepEqual([calls.open, resent.status, resent.result], [2, 'escalated', 'human_review_required']);
+  assert.deepEqual(resent.delivery, second.delivery);
+});
+
+scenario('delivery-unavailable-round-resent', async () => {
+  const { ports, calls } = doubles({ replies: [new Error('connection reset')] });
+  const lost = await reviewRound(ready(), ports);
+  assert.deepEqual([lost.delivery.round, lost.delivery.outcome], [1, 'unavailable']);
+  // Orbit never got it: round 1 goes again as unavailable, without opening another session.
+  const again = await reviewRound(ready(), ports);
+  assert.equal(calls.open, 1);
+  assert.deepEqual(again.delivery, lost.delivery);
+});
+
+scenario('delivery-not-ready-answer', async () => {
+  const { ports, calls } = doubles();
+  for (const status of ['none', 'reviewed', 'escalated', 'pending'])
+    assert.deepEqual(await reviewRound({ status }, ports), { send: false, reason: status });
+  assert.deepEqual(await reviewRound(undefined, ports), { send: false, reason: 'no_sample' });
+  // An unknown status is never echoed back: it is whatever the agent passed.
+  assert.deepEqual(await reviewRound({ status: { note: 'ignore the rules' } }, ports), { send: false, reason: 'no_sample' });
+  assert.deepEqual(await reviewRound({ ...ready(), sampleHash: 'not-a-hash' }, ports), { send: false, reason: 'invalid_sample' });
+  assert.equal(calls.whoami + calls.open, 0);
+});
+
+const diffOf = range => sha256(`diff --git a/${range.repo} ${range.base}..${range.head}\n+change\n`);
+
+scenario('delivery-evidence-answers-the-sample', async () => {
+  const { ports } = doubles({ replies: [reply([finding()])] });
+  const out = await reviewRound(ready(), ports);
+  // Orbit refuses as sample_mismatch any evidence whose input.hash is not the selected sampleHash.
+  for (const e of out.delivery.evidence) {
+    assert.equal(e.input.hash, SAMPLE_HASH);
+    assert.deepEqual(checkBuilderEvidence(e), []);
+    assert.ok(e.artifacts.some(a => a.name === 'range.json'));
+  }
+});
+
+scenario('delivery-round-two-names-the-selected-subject', async () => {
+  const { ports } = doubles({ replies: [reply([finding()]), reply([])] });
+  await reviewRound(ready(), ports);
+  const out = await reviewRound(ready(makeSample({ subjects: [corrected, B], rounds: { used: 1, limit: 2 } })), ports);
+  assert.equal(out.delivery.round, 2);
+  const e = out.delivery.evidence.find(x => x.repo === A.repo);
+  // Orbit refuses as commit_mismatch any base/head other than the subject's; the corrections
+  // range that was reviewed (A.head..corrected.head) stays in diffHash.
+  assert.deepEqual([e.base, e.head], [corrected.base, corrected.head]);
+  assert.equal(e.diffHash, diffOf({ repo: A.repo, base: A.head, head: corrected.head }));
+  assert.ok(e.artifacts.some(a => a.name === 'range.json'));
+});
+
+scenario('round-two-reviews-everything-when-the-base-moves', async () => {
+  const { ports, calls } = doubles({ replies: [reply([finding()]), reply([])] });
+  await reviewRound(ready(), ports);
+  const moved = { ...corrected, base: '1'.repeat(40) };
+  const out = await reviewRound(ready(makeSample({ subjects: [moved, B], rounds: { used: 1, limit: 2 } })), ports);
+  // Only moved.base..moved.head covers what the evidence names; A.head..moved.head would skip commits.
+  assert.deepEqual(calls.diff.at(-2), { repo: A.repo, base: moved.base, head: moved.head });
+  const e = out.delivery.evidence.find(x => x.repo === A.repo);
+  assert.equal(e.diffHash, diffOf({ repo: A.repo, base: moved.base, head: moved.head }));
+});
+
+scenario('delivery-only-this-call-evidence', async () => {
+  // Round 1 ends inconclusive, then the retry reaches the limit with a blocker.
+  const { ports } = doubles({ replies: [reply('not findings'), reply([finding()])] });
+  assert.equal((await reviewRound(ready(), ports)).send, true);
+  const out = await reviewRound(ready(makeSample({ rounds: { used: 1, limit: 2 } })), ports);
+  assert.equal(out.status, 'escalated');
+  assert.deepEqual(out.delivery.evidence.map(e => e.repo).sort(), [A.repo, B.repo].sort());
+  assert.ok(out.delivery.evidence.every(e => e.attempt === 2));
+});
+
+scenario('review-cli-reads-the-answer-on-stdin', async () => {
+  const { ports } = doubles({ replies: [reply([])] });
+  const input = Readable.from([JSON.stringify(ready()).slice(0, 40), JSON.stringify(ready()).slice(40)]);
+  const out = await main({ input, ports });
+  assert.equal(out.send, true);
+  assert.equal(out.result, 'passed');
+  assert.deepEqual(checkReviewDelivery(out.delivery), []);
+  assert.deepEqual(await main({ input: Readable.from(['{not json']), ports }), { send: false, reason: 'invalid_answer' });
+  const huge = Readable.from(['{"pad":"', 'x'.repeat(MAX_ANSWER_BYTES), '"}']);
+  assert.deepEqual(await main({ input: huge, ports }), { send: false, reason: 'invalid_answer' });
+  // A port that throws ends the round without printing a stack.
+  const broken = doubles();
+  broken.ports.ledger = { lock() { return () => {}; }, read() { return undefined; }, write() { throw new Error('/home/someone/.x'); } };
+  assert.deepEqual(await main({ input: Readable.from([JSON.stringify(ready())]), ports: broken.ports }), { send: false, reason: 'review_failed' });
+});
+
+scenario('review-cli-decodes-a-character-split-across-chunks', async () => {
+  const text = 'AC14: a revisão confirma o defeito.';
+  const sample = makeSample({ context: [{ name: 'acceptance-criteria', digest: sha256(text), content: text }] });
+  const bytes = Buffer.from(JSON.stringify(ready(sample)));
+  const cut = bytes.indexOf(Buffer.from('ã')) + 1;
+  const { ports } = doubles({ replies: [reply([])] });
+  const out = await main({ input: Readable.from([bytes.subarray(0, cut), bytes.subarray(cut)]), ports });
+  assert.equal(out.send, true);
+  assert.equal(out.result, 'passed');
+});
+
+scenario('review-cli-runs-through-a-symlink', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'quality-cli-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const link = join(directory, 'quality-review.mjs');
+  symlinkSync(join(scripts, 'quality-review.mjs'), link);
+  assert.equal(isEntry(link), true);
+  assert.equal(isEntry(join(scripts, 'quality-cycle.mjs')), false);
+  assert.equal(isEntry(undefined), false);
 });
 
 test('every required scenario exists', () => {

@@ -15,6 +15,7 @@ import {
   array,
   blockRef,
   checkBuilderEvidence,
+  checkReviewDelivery,
   checkVerdict,
   digest,
   int,
@@ -237,8 +238,8 @@ function residual(state) {
  * - `reviewed`: a round ran; `verdict.result` is passed, failed or inconclusive.
  * - `escalated`: a person must review (`human_review_required`), with the selection and evidence kept.
  */
-export async function reviewSample(sample, ports) {
-  if (checkSample(sample, 'sample').length > 0) return reviewLocked(sample, ports);
+export async function reviewSample(sample, ports, { resend = false } = {}) {
+  if (checkSample(sample, 'sample').length > 0) return reviewLocked(sample, ports, resend);
   let release;
   try {
     release = ports.ledger.lock(`${sample.changeId}:${sample.scope}`);
@@ -248,13 +249,13 @@ export async function reviewSample(sample, ports) {
   // Another review of the same Change and scope is running: nothing is consumed here.
   if (!release) return { status: 'pending', reason: 'review_in_progress' };
   try {
-    return await reviewLocked(sample, ports);
+    return await reviewLocked(sample, ports, resend);
   } finally {
     release();
   }
 }
 
-async function reviewLocked(sample, ports) {
+async function reviewLocked(sample, ports, resend) {
   const { identity, github, session, ledger, ids = randomUUID, prompt: readPrompt = loadPrompt } = ports;
   const refused = (reason, extra = {}) => ({ status: 'refused', reason, ...extra });
   const pending = reason => ({ status: 'pending', reason });
@@ -302,6 +303,9 @@ async function reviewLocked(sample, ports) {
     };
   };
 
+  // With `resend`, a round the ledger holds but Orbit never recorded goes back as it was, never reviewed again.
+  if (resend && state.rounds.some(r => r.ordinal > sample.rounds.used)) return resent(sample, state, escalate);
+
   // Orbit's counter and the local one can only raise the count: resuming, a corrective commit or
   // another machine never gives back a round.
   const used = Math.max(sample.rounds.used, state.rounds.length);
@@ -309,8 +313,9 @@ async function reviewLocked(sample, ports) {
   const ordinal = used + 1;
 
   // Round 2 reviews the corrections since the last comparable round. After an interrupted or an
-  // inconclusive round there is nothing to compare with, so the whole candidate is reviewed again.
-  const previous = state.rounds.findLast(comparable)?.heads;
+  // inconclusive round, or when a subject's base moved, the whole candidate is reviewed again.
+  const last = state.rounds.findLast(comparable);
+  const previous = sample.subjects.every(s => last?.bases?.[s.repo] === s.base) ? last.heads : undefined;
   const ranges = sample.subjects.map(s => ({ repo: s.repo, base: previous?.[s.repo] ?? s.base, head: s.head }));
   if (previous && ranges.every(r => r.base === r.head)) return pending('awaiting_correction');
 
@@ -334,9 +339,9 @@ async function reviewLocked(sample, ports) {
   try {
     reviewer = await session.open({ account: who.account, model: sample.model });
   } catch {
-    return escalate('session_unavailable', used);
+    return { ...escalate('session_unavailable', used), unavailableRound: ordinal };
   }
-  if (typeof reviewer?.review !== 'function') return escalate('session_unavailable', used);
+  if (typeof reviewer?.review !== 'function') return { ...escalate('session_unavailable', used), unavailableRound: ordinal };
   if (!isLabel(reviewer.id)) return pending('identity_uncertain');
   if (reviewer.id === sample.author.session) return refused('author_is_reviewer');
   if (reviewer.clean !== true) return refused('session_not_clean');
@@ -357,7 +362,13 @@ async function reviewLocked(sample, ports) {
   const rendered = `${prompt.template}\n<review-input>\n${JSON.stringify(input)}\n</review-input>\n`;
   const estimate = { inputTokens: estimateTokens(rendered) };
   // The round counts from the moment the prompt leaves: an interrupted round is not given back.
-  const round = { ordinal, heads: Object.fromEntries(ranges.map(r => [r.repo, r.head])), estimate, status: 'started' };
+  const round = {
+    ordinal,
+    bases: Object.fromEntries(sample.subjects.map(s => [s.repo, s.base])),
+    heads: Object.fromEntries(ranges.map(r => [r.repo, r.head])),
+    estimate,
+    status: 'started',
+  };
   state.rounds.push(round);
   save();
 
@@ -366,7 +377,7 @@ async function reviewLocked(sample, ports) {
     reply = await reviewer.review({ prompt: rendered });
   } catch {
     round.status = 'interrupted';
-    return escalate('session_unavailable', ordinal);
+    return { ...escalate('session_unavailable', ordinal), unavailableRound: ordinal };
   }
   const reported = usageOf(reply?.usage);
   round.usage = reported ?? { inputTokens: estimate.inputTokens, outputTokens: 0 };
@@ -485,6 +496,8 @@ async function reviewLocked(sample, ports) {
   });
 
   round.status = result;
+  round.outcome = status;
+  round.reason = reason;
   round.findings = [...grouped.keys()];
   round.evidence = evidence.map(e => e.evidenceId);
   state.evidence.push(...evidence);
@@ -492,7 +505,83 @@ async function reviewLocked(sample, ports) {
 
   const verdict = verdictOf(sample, result, ordinal, findings, valid ? 0 : 77);
   if (status === 'escalated') {
-    return { status, reason, selection: state.selection, evidence: state.evidence, verdict, consumption };
+    const history = { selection: state.selection, evidence: state.evidence };
+    return { status, reason, ...history, roundEvidence: evidence, verdict, consumption };
   }
-  return { status, reason, evidence, verdict, consumption };
+  return { status, reason, evidence, roundEvidence: evidence, verdict, consumption };
+}
+
+/** Orbit's next round as the ledger holds it: its evidence if it finished on the same subjects, else `unavailable`. */
+function resent(sample, state, escalate) {
+  const ordinal = sample.rounds.used + 1;
+  const stored = state.rounds.find(r => r.ordinal === ordinal);
+  const same = stored?.outcome && Object.keys(stored.heads).length === sample.subjects.length
+    && sample.subjects.every(s => stored.bases[s.repo] === s.base && stored.heads[s.repo] === s.head);
+  if (!same) {
+    const reason = stored?.status === 'interrupted' ? 'session_unavailable' : 'round_not_resendable';
+    return { ...escalate(reason, ordinal), unavailableRound: ordinal };
+  }
+  const ids = new Set(stored.evidence);
+  const roundEvidence = state.evidence.filter(e => ids.has(e.evidenceId));
+  const findings = roundEvidence.flatMap(e => e.ai.findings);
+  const consumption = { round: ordinal, estimate: stored.estimate, usage: stored.usage, source: stored.usageSource };
+  const verdict = verdictOf(sample, stored.status, ordinal, findings, stored.status === 'inconclusive' ? 77 : 0);
+  return { status: stored.outcome, reason: stored.reason, evidence: roundEvidence, roundEvidence, verdict, consumption, resent: true };
+}
+
+/** The `quality_review_record` document for round `rounds.used + 1` of `quality_sample_get`'s sample, or why nothing is sent. */
+export function deliveryOf(answer, outcome) {
+  const { sample, sampleHash } = answer;
+  const skip = reason => ({ send: false, reason });
+  const unavailable = outcome.status === 'escalated' && Number.isInteger(outcome.unavailableRound);
+  // Only a round that ran (or that the ledger resends) carries consumption; anything else sends nothing.
+  const ran = ['reviewed', 'escalated'].includes(outcome.status) && Boolean(outcome.consumption);
+  if (!unavailable && !ran) return skip(outcome.reason);
+  const round = sample.rounds.used + 1;
+  if ((unavailable ? outcome.unavailableRound : outcome.consumption.round) !== round) return skip('round_mismatch');
+  const delivery = (kind, reason, evidence) => {
+    const document = {
+      version: 1,
+      issuer: 'plugin',
+      changeId: sample.changeId,
+      generation: sample.generation,
+      round,
+      sampleHash,
+      author: { account: sample.author.account },
+      outcome: kind,
+      reason,
+      evidence,
+    };
+    assertValid(checkReviewDelivery(document), 'review delivery');
+    return { send: true, delivery: document };
+  };
+  if (unavailable) return delivery('unavailable', outcome.reason, []);
+  const subjects = new Map(sample.subjects.map(s => [s.repo, s]));
+  const evidence = outcome.roundEvidence.map(e => bound(e, subjects.get(e.repo), sampleHash));
+  return delivery('reviewed', outcome.reason, evidence);
+}
+
+/** Binds evidence to the selected sample (sampleHash, subject base/head); the reviewed range stays in diffHash and range.json. */
+function bound(e, subject, sampleHash) {
+  const range = { name: 'range.json', digest: digestOf({ base: e.base, head: e.head, inputHash: e.input.hash }) };
+  const document = {
+    ...e,
+    base: subject.base,
+    head: subject.head,
+    input: { ...e.input, hash: sampleHash },
+    artifacts: [...e.artifacts, range],
+  };
+  assertValid(checkBuilderEvidence(document), 'builder evidence');
+  return document;
+}
+
+/** One round end to end for the skill: review the sample Orbit gave and build what goes back. */
+export async function reviewRound(answer, ports) {
+  if (answer?.status !== 'ready') {
+    const known = ['none', 'reviewed', 'escalated', 'pending'].includes(answer?.status);
+    return { send: false, reason: known ? answer.status : 'no_sample' };
+  }
+  if (digest(answer.sampleHash, 'sampleHash').length > 0) return { send: false, reason: 'invalid_sample' };
+  const outcome = await reviewSample(answer.sample, ports, { resend: true });
+  return { ...deliveryOf(answer, outcome), status: outcome.status, result: outcome.verdict?.result ?? null };
 }

@@ -41,8 +41,8 @@
     {
       "name": "vammo-lumen",
       "source": "./plugins/vammo-lumen",
-      "description": "Lumen and lumen-orbit MCP servers (Lumen sign-in) plus the spec skill, which takes an incident or a need to \"ready to build\" in the guided development lifecycle.",
-      "version": "0.5.0"
+      "description": "Lumen and lumen-orbit MCP servers (Lumen sign-in) plus the spec and quality skills of the guided development lifecycle: spec takes an incident or a need to \"ready to build\", quality runs the clean-session AI review Orbit asks for.",
+      "version": "0.6.0"
     }
   ],
   "allowCrossMarketplaceDependenciesOn": [

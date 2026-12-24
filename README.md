@@ -144,6 +144,7 @@ The plugin installs:
 - the remote MCP server of [Lumen](https://lumen.vammo.com) (`https://lumen.vammo.com/mcp`), Vammo's cost and infrastructure console;
 - the remote MCP server of lumen-orbit (`https://lumen-orbit.vammo.com/mcp`), the guided development lifecycle: a change goes from a simple input through the stages `spec → build → quality → approval → gitflow → deploy → feedback`, and every move is written to an audit record;
 - the `spec` skill, which takes a production incident or a need to "ready to build": it proposes size and risk, asks only what is missing, writes the docs the depth asks for in Vammo Work Docs, and creates the work item only after the person says "go build".
+- the `quality` skill, which feeds a Change's Quality stage: it sends the docs and the commits of each repo, runs the AI review of the sample Orbit picks in a clean Claude Code session of the Change's author, and records it. The findings stay on the machine; only the contract's evidence goes to Orbit.
 
 Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", the runner of each stage, abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you.
 
@@ -193,7 +194,7 @@ The notes on `CODEX_HOME` and the credential store in the work tracker section a
 ### Orbit CLI and hooks
 
 Each managed plugin release records one exact Orbit CLI tag in
-`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.5.0 pins
+`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.6.0 pins
 `orbit-v0.1.0`. On macOS and Linux (amd64
 and arm64), the first trusted startup installs the pinned CLI if needed.
 A later plugin release with a changed pin prepares the new version on startup.
