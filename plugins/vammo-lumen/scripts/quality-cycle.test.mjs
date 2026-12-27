@@ -49,6 +49,7 @@ const REQUIRED = [
   'stale-lock-of-dead-process-is-taken-over',
   'adapters-use-provider-and-clean-session',
   'session-without-isolation-refused',
+  'session-opens-the-claude-family-as-opus',
   'no-model-in-tests',
   'delivery-reviewed-validates',
   'delivery-unavailable-without-evidence',
@@ -689,6 +690,21 @@ scenario('session-without-isolation-refused', async () => {
   assert.deepEqual(outcome, { status: 'refused', reason: 'session_not_clean' });
   assert.equal(calls.prompts.length, 0);
   assert.ok(ran.every(args => !args.includes('-p')));
+});
+
+scenario('session-opens-the-claude-family-as-opus', async () => {
+  // Orbit's sample names the family `claude`; the CLI rejects it, so the session asks for `opus`.
+  const models = [];
+  const exec = (command, args) => {
+    if (args[0] === '--version') return { status: 0, stdout: '2.1.0\n' };
+    if (args[0] === '--help') return { status: 0, stdout: HELP };
+    models.push(args[args.indexOf('--model') + 1]);
+    const id = args[args.indexOf('--session-id') + 1];
+    return { status: 0, stdout: JSON.stringify({ session_id: id, is_error: false, result: '{"findings":[]}', usage: {} }) };
+  };
+  for (const model of ['claude', 'claude-opus-5-5', 'sonnet'])
+    await (await claudeSession({ exec, workdir: () => mkdtempSync(join(tmpdir(), 'review-')) }).open({ model })).review({ prompt: 'p' });
+  assert.deepEqual(models, ['opus', 'claude-opus-5-5', 'sonnet']);
 });
 
 scenario('no-model-in-tests', () => {

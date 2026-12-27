@@ -76,6 +76,8 @@ export const ISOLATION = [
 export function claudeSession({ exec = run, workdir = () => mkdtempSync(join(tmpdir(), 'vammo-review-')) } = {}) {
   return {
     async open({ model }) {
+      // Orbit's sample names the model family `claude`, which the CLI does not accept as a model.
+      const cliModel = model === 'claude' ? 'opus' : model;
       if (!ok(exec('claude', ['--version'], { timeout: 20_000 }))) throw new Error('Claude Code is not available.');
       const help = exec('claude', ['--help'], { timeout: 20_000 });
       const offered = ok(help) ? help.stdout : '';
@@ -91,7 +93,7 @@ export function claudeSession({ exec = run, workdir = () => mkdtempSync(join(tmp
             const result = exec(
               'claude',
               ['-p', '--output-format', 'json', ...ISOLATION, '--session-id', id,
-                '--model', model, '--tools', ''],
+                '--model', cliModel, '--tools', ''],
               { cwd, input: prompt, timeout: 900_000 }
             );
             if (!ok(result)) throw new Error('The review session failed.');
