@@ -146,7 +146,7 @@ The plugin installs:
 - the `spec` skill, which takes a production incident or a need to "ready to build": it proposes size and risk, asks only what is missing, writes the docs the depth asks for in Vammo Work Docs, and creates the work item only after the person says "go build".
 - the `quality` skill, which feeds a Change's Quality stage: it sends the docs and the commits of each repo, runs the AI review of the sample Orbit picks in a clean Claude Code session of the Change's author, and records it. The findings stay on the machine; only the contract's evidence goes to Orbit.
 
-Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", the runner of each stage, abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you.
+Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you. At "go build" every stage is set to the `cloud` runner; you can choose `laptop` for any of them.
 
 It is for the development team only. Each developer installs it; there is no organization-wide rollout (no managed settings, no claude.ai upload). The servers decide what a person can use, not the plugin: lumen-orbit needs the Lumen `LIFECYCLE` permission. `ADMIN` has it, and a Lumen admin gives it to the `DEVELOPER` and `TECH LEAD` roles in Lumen Admin. Other roles get a refusal.
 
@@ -194,7 +194,7 @@ The notes on `CODEX_HOME` and the credential store in the work tracker section a
 ### Orbit CLI and hooks
 
 Each managed plugin release records one exact Orbit CLI tag in
-`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.6.1 pins
+`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.6.2 pins
 `orbit-v0.1.0`. On macOS and Linux (amd64
 and arm64), the first trusted startup installs the pinned CLI if needed.
 A later plugin release with a changed pin prepares the new version on startup.
