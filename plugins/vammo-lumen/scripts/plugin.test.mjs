@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { releaseTag } from './install-orbit.mjs';
@@ -58,6 +58,22 @@ test('every skill has name and description frontmatter', () => {
     assert.ok(front, `${skill} has no frontmatter`);
     assert.match(front[1], /^name: \S+\r?$/m, skill);
     assert.match(front[1], /^description: \S.+$/m, skill);
+  }
+});
+
+test('every relative link in a skill points to a file of the plugin', () => {
+  const docs = files(join(plugin, 'skills')).filter(f => f.endsWith('.md'));
+  const links = docs.flatMap(doc =>
+    [...readFileSync(doc, 'utf8').matchAll(/\]\(([^)\s]+)\)/g)]
+      .map(m => m[1].split('#')[0])
+      .filter(target => target && !/^[a-z]+:/i.test(target))
+      .map(target => [doc, join(dirname(doc), target)])
+  );
+  assert.ok(links.some(([, target]) => target.endsWith(join('questions', 'SKILL.md'))));
+  for (const [doc, target] of links) {
+    const where = `${relative(repo, doc)} links to ${relative(repo, target)}`;
+    assert.ok(existsSync(target) && statSync(target).isFile(), `${where}, not a file`);
+    assert.ok(!relative(plugin, realpathSync(target)).startsWith('..'), `${where}, outside the plugin`);
   }
 });
 
