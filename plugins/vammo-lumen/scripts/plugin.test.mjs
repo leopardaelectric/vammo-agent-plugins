@@ -77,6 +77,22 @@ test('every relative link in a skill points to a file of the plugin', () => {
   }
 });
 
+test('every section of the questions skill another skill names is a heading of it', () => {
+  const questions = readFileSync(join(plugin, 'skills', 'questions', 'SKILL.md'), 'utf8');
+  const headings = new Set([...questions.matchAll(/^## (.+)$/gm)].map(m => m[1].trim()));
+  const named = files(join(plugin, 'skills'))
+    .filter(f => f.endsWith('SKILL.md'))
+    .flatMap(doc =>
+      [...readFileSync(doc, 'utf8').matchAll(/questions(?:\]\([^)]*\))? skill(?: says)? \(([^)]+)\)/g)].map(m => [doc, m[1]])
+    );
+  for (const skill of ['spec', 'quality'])
+    assert.ok(
+      named.some(([doc, section]) => doc === join(plugin, 'skills', skill, 'SKILL.md') && section === 'Forms, the chat and the language'),
+      `${skill} names the forms section`
+    );
+  for (const [doc, section] of named) assert.ok(headings.has(section), `${relative(repo, doc)} names "${section}"`);
+});
+
 const credentialLike = [
   /\blmn_[A-Za-z0-9]{8,}/,
   /\blmo_[A-Za-z0-9]{8,}/,
