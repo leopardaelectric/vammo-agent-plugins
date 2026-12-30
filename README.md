@@ -145,9 +145,9 @@ The plugin installs:
 - the remote MCP server of lumen-orbit (`https://lumen-orbit.vammo.com/mcp`), the guided development lifecycle: a change goes from a simple input through the stages `spec → build → quality → approval → gitflow → deploy → feedback`, and every move is written to an audit record;
 - the `spec` skill, which takes a production incident or a need to "ready to build": it proposes size and risk, asks only what is missing, writes the docs the depth asks for in Vammo Work Docs, and creates the work item only after the person says "go build".
 - the `quality` skill, which feeds a Change's Quality stage: it sends the docs and the commits of each repo, runs the AI review of the sample Orbit picks in a clean Claude Code session of the Change's author, and records it. The findings stay on the machine; only the contract's evidence goes to Orbit.
-- the `questions` skill, the rules every stage shares: the agent asks the Change owner anything that is not reversible or that changes criteria, scope, risk, security, data or cost, decides the rest alone and records it, shows the stage's decisions in one summary when the stage ends, and brings back the questions `orbit start` still lists as open.
+- the `questions` skill, the rules every stage shares: the agent asks the Change owner anything that is not reversible or that changes criteria, scope, risk, security, data or cost, decides the rest alone and records it, shows the stage's decisions in one summary when the stage ends, brings back the questions `orbit start` still lists as open, and shows orbit's framed questions as is, in the person's language, when the client cannot show forms.
 
-Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent asks you in the chat and passes your answer; orbit then records it as the agent's, not as verified by you. At "go build" every stage is set to the `cloud` runner; you can choose `laptop` for any of them.
+Both servers use the same Lumen account. Each server gets its own token, so the first use may ask you to approve twice. Decisions in orbit (size and risk, "go build", abandoning a Change) are yours: orbit shows them to you as forms when the client supports MCP forms (elicitation). In a client without forms the agent shows you orbit's question in the chat as orbit framed it (in your language, English when orbit does not support it), or asks you itself when orbit returns no frame, and passes your answer; orbit then records it as the agent's, not as verified by you. Approvals, escalations and bypass reviews are answered in Lumen `/approvals` instead. At "go build" every stage is set to the `cloud` runner; you can choose `laptop` for any of them.
 
 It is for the development team only. Each developer installs it; there is no organization-wide rollout (no managed settings, no claude.ai upload). The servers decide what a person can use, not the plugin: lumen-orbit needs the Lumen `LIFECYCLE` permission. `ADMIN` has it, and a Lumen admin gives it to the `DEVELOPER` and `TECH LEAD` roles in Lumen Admin. Other roles get a refusal.
 
@@ -195,7 +195,7 @@ The notes on `CODEX_HOME` and the credential store in the work tracker section a
 ### Orbit CLI and hooks
 
 Each managed plugin release records one exact Orbit CLI tag in
-`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.7.0 pins
+`plugins/vammo-lumen/scripts/orbit-release.json`. Version 0.8.0 pins
 `orbit-v0.1.0`. On macOS and Linux (amd64
 and arm64), the first trusted startup installs the pinned CLI if needed.
 A later plugin release with a changed pin prepares the new version on startup.

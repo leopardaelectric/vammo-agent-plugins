@@ -9,7 +9,7 @@ Orbit decides a Change's quality; this skill only feeds it. You send the text of
 
 If the `lumen-orbit` tools are missing, the person is not signed in: in Claude Code, run `/mcp`, select `plugin:vammo-lumen:lumen-orbit` and choose **Authenticate**; in Codex, run `codex mcp login lumen-orbit` and start a new session. Only the Change owner can record docs and reviews; a `not the owner` refusal ends the skill.
 
-Questions and decisions follow the [questions](../questions/SKILL.md) skill: a finding that depends on a business rule is a question to the owner, never your choice. The escalation to a person that Orbit decides stays as it is.
+Questions and decisions follow the [questions](../questions/SKILL.md) skill: a finding that depends on a business rule is a question to the owner, never your choice. The escalation to a person that Orbit decides stays as it is. A question or objection the owner must answer, its frame in the chat and an expired form follow the questions skill (Forms, the chat and the language), and so do approvals and escalations: pass `language` on `approval_assign`, `approval_review`, `escalation_review` and `bypass_review`, and without forms send the person to Lumen `/approvals` instead of asking in the chat.
 
 If the person only asks where a Change stands or why it waits in Quality, call `quality_get` and answer: run the flow below only when they ask to run Quality.
 
